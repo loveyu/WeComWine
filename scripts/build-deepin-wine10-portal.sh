@@ -35,6 +35,7 @@ patch_files=(
     "${PROJECT_DIR}/patches/wine-portal/0014-comdlg32-notify-portal-selection-before-file-ok.patch"
     "${PROJECT_DIR}/patches/wine-portal/0015-comdlg32-trace-file-dialog-event-callbacks.patch"
     "${PROJECT_DIR}/patches/wine-portal/0016-comdlg32-expose-portal-results-through-folder-view.patch"
+    "${PROJECT_DIR}/patches/wine10-portal/0001-comdlg32-export-portal-unix-calls-for-wow64.patch"
 )
 
 require_command() {
@@ -101,7 +102,7 @@ verify_output_type() {
     fi
 }
 
-for required_command in curl file flatpak flock make patch sha256sum tar; do
+for required_command in curl file flatpak flock make nm patch sha256sum tar; do
     require_command "${required_command}"
 done
 for patch_file in "${patch_files[@]}"; do
@@ -277,6 +278,8 @@ verify_output_type \
 verify_output_type \
     "${BUILD32_DIR}/dlls/shell32/i386-windows/shell32.dll" \
     'PE32 executable.*Intel (i386|80386)'
+nm -D "${BUILD64_DIR}/dlls/comdlg32/comdlg32.so" | \
+    grep -Eq ' [BD] __wine_unix_call_wow64_funcs$'
 
 (cd "${BUILD_ROOT}" && sha256sum "${output_paths[@]}") > "${OUTPUT_MANIFEST}"
 (cd "${BUILD_ROOT}" && sha256sum --check "${OUTPUT_MANIFEST}")

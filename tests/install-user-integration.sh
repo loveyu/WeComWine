@@ -45,3 +45,39 @@ WECOM_PROJECT_DIR="${PROJECT_DIR}" \
     > "${TEST_ROOT}/install-custom.log"
 
 grep -Fq 'Name=User-defined launcher' "${custom_desktop}"
+
+# Installing the host integration must cover direct Flatpak launches without
+# starting the application target or requiring another login.
+mock_bin="${TEST_ROOT}/bin"
+install -d "${mock_bin}"
+cat > "${mock_bin}/systemctl" <<'EOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+[[ -f "${XDG_CONFIG_HOME}/systemd/user/wecom-flatpak-poc-window-integration.service" ]]
+printf '%s\n' "$*" >> "${MOCK_SYSTEMCTL_LOG}"
+EOF
+chmod +x "${mock_bin}/systemctl"
+
+run_install() {
+    XDG_DATA_HOME="${TEST_ROOT}/installed/data" \
+    XDG_CONFIG_HOME="${TEST_ROOT}/installed/config" \
+    XDG_STATE_HOME="${TEST_ROOT}/installed/state" \
+    WECOM_INSTALL_ROOT="${TEST_ROOT}/installed/project" \
+    WECOM_SKIP_SYSTEMD_RELOAD="$1" \
+    MOCK_SYSTEMCTL_LOG="${TEST_ROOT}/systemctl.log" \
+    PATH="${mock_bin}:${PATH}" \
+        bash "${PROJECT_DIR}/scripts/install-user.sh" \
+        > "${TEST_ROOT}/install-user.log"
+}
+
+run_install 0
+grep -Fxq -- '--user daemon-reload' "${TEST_ROOT}/systemctl.log"
+grep -Fxq -- '--user enable --now wecom-flatpak-poc-window-integration.service wecom-flatpak-poc-host-integration.service' \
+    "${TEST_ROOT}/systemctl.log"
+[[ -f "${TEST_ROOT}/installed/project/.installed-files.json" ]]
+
+rm -f -- "${TEST_ROOT}/systemctl.log"
+run_install 1
+[[ ! -e "${TEST_ROOT}/systemctl.log" ]]
+
+printf '用户级集成安装和顶栏服务启用测试通过。\n'

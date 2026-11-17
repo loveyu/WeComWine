@@ -4,11 +4,15 @@ set -Eeuo pipefail
 
 export LC_ALL=C
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly ACTIVE_WINDOW_PROPERTY="_NET_ACTIVE_WINDOW"
 readonly CLIENT_LIST_PROPERTY="_NET_CLIENT_LIST_STACKING"
 event_pid=''
 cleanup_started=0
 wmctrl_available=0
+shadow_cleanup_available=0
+shadow_cleanup_pid=''
+last_active_window=''
 declare -A hidden_windows=()
 
 log() {
@@ -19,7 +23,7 @@ log() {
 window_properties() {
     local window_id="$1"
 
-    xprop -id "${window_id}" \
+    LC_ALL=C.UTF-8 xprop -id "${window_id}" \
         WM_CLASS \
         _NET_WM_NAME \
         WM_HINTS \
@@ -171,6 +175,38 @@ sync_window() {
     fi
 }
 
+trigger_shadow_cleanup() {
+    local current_active_window="$1"
+    local properties=''
+
+    [[ "${current_active_window}" != "${last_active_window}" ]] || return 0
+    # A new active window may publish its hints after the activation event.
+    # Retry until it is identified, then only check again after focus changes.
+    last_active_window=''
+    (( shadow_cleanup_available != 0 )) || return 0
+    [[ -n "${current_active_window}" && "${current_active_window}" != '0x0' ]] || return 0
+    properties="$(window_properties "${current_active_window}")" || return 0
+    grep -Eqi '^WM_CLASS\(STRING\) = "wxwork\.exe", "(wxwork\.exe|Wine|com\.qq\.weixin\.work\.deepin)"$' \
+        <<< "${properties}" || return 0
+    grep -Eq '^_NET_WM_NAME\([^)]*\) = "企业微信"$' \
+        <<< "${properties}" || return 0
+    grep -Eq '^_NET_WM_WINDOW_TYPE.*_NET_WM_WINDOW_TYPE_NORMAL' \
+        <<< "${properties}" || return 0
+
+    # Coalesce activations while the previous check is running. Keep the
+    # titlebar event loop responsive while the Wine helper starts and checks.
+    if [[ -n "${shadow_cleanup_pid}" ]]; then
+        if kill -0 "${shadow_cleanup_pid}" 2>/dev/null; then
+            return 0
+        fi
+        wait "${shadow_cleanup_pid}" 2>/dev/null || true
+    fi
+    last_active_window="${current_active_window}"
+    log "shadow-cleanup triggered owner=${current_active_window}"
+    timeout 15s "${SCRIPT_DIR}/inspect-wecom-shadow.sh" --cleanup &
+    shadow_cleanup_pid=$!
+}
+
 scan_windows() {
     local current_active_window=''
     local window_tree=''
@@ -197,6 +233,7 @@ scan_windows() {
             unset 'hidden_windows['"${cached_window_id}"']'
         fi
     done
+    trigger_shadow_cleanup "${current_active_window}"
 }
 
 stop_event_reader() {
@@ -224,6 +261,10 @@ cleanup() {
     fi
     cleanup_started=1
     stop_event_reader
+    if [[ -n "${shadow_cleanup_pid}" ]]; then
+        kill "${shadow_cleanup_pid}" 2>/dev/null || true
+        wait "${shadow_cleanup_pid}" 2>/dev/null || true
+    fi
     restore_hidden_windows
 }
 
@@ -252,8 +293,29 @@ if [[ -z "${DISPLAY:-}" ]]; then
     exit 69
 fi
 
+if [[ "${WECOM_CLEANUP_SHADOW:-1}" != '0' && \
+      -x "${SCRIPT_DIR}/inspect-wecom-shadow.sh" ]]; then
+    shadow_cleanup_available=1
+    for command_name in flatpak timeout; do
+        if ! command -v "${command_name}" >/dev/null 2>&1; then
+            shadow_cleanup_available=0
+            log "shadow-cleanup disabled: missing command=${command_name}"
+            break
+        fi
+    done
+    if [[ ! -f "${SCRIPT_DIR}/../bin/inspect-wecom-shadow.exe" ]] && \
+       ! command -v i686-w64-mingw32-gcc >/dev/null 2>&1; then
+        shadow_cleanup_available=0
+        log 'shadow-cleanup disabled: missing packaged probe and compiler'
+    fi
+fi
+
 scan_windows
 if [[ "${1:-}" == "--once" ]]; then
+    if [[ -n "${shadow_cleanup_pid}" ]]; then
+        wait "${shadow_cleanup_pid}" || true
+        shadow_cleanup_pid=''
+    fi
     exit 0
 fi
 

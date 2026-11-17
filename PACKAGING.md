@@ -42,6 +42,8 @@ Portal；专用前缀的用户/机器 Classes 视图保持一致，避免 Wine 1
 模块；Deepin 单包另行从 Wine 10.14 源码构建同一 Portal 补丁的 32/64 位 PE 与
 64 位 Unix 模块，按 Deepin 新 WoW64 布局覆盖 Wine 10 引擎目录和包内
 `WINEPREDLL` 适配副本。
+64 位 `comdlg32.so` 必须导出 `__wine_unix_call_wow64_funcs`，构建时检查该符号，
+否则 32 位企业微信在强制 Portal 模式下仍会因后端句柄为空退回 Wine 对话框。
 两套构建缓存、构建清单和加载路径相互独立，不把 Wine 11 模块装入企业微信进程。
 Deepin 单包声明 `--filesystem=home`，使企业微信能够直接浏览完整用户目录；这是
 本地受信任部署的显式宽权限配置，不假定其他机器存在 `/data`。未开放位置仍由
@@ -84,8 +86,17 @@ make deepin-flatpak-local
 
 - `make check` 校验 shell 语法、补丁数量，并阻止 EXE/MSI/Flatpak 二进制进入仓库。
 - `make install-user` 安装到 `~/.local/share/wecom-wine-flatpak`，部署用户级
-  systemd 和桌面入口，但不会自动启动或安装企业微信专用 KWin 窗口规则；顶栏
-  兼容由独立的 X11 用户服务完成。
+  systemd 和桌面入口，启用并立即启动独立的 X11 顶栏兼容和宿主生命周期服务，使直接启动
+  Flatpak 也能获得兼容处理；企业微信本身需手动启动，不安装专用 KWin 窗口规则。
+  离线部署可设置 `WECOM_SKIP_SYSTEMD_RELOAD=1` 跳过 systemd 重载及服务启用。
+- 新版 Deepin 应用层在 `/app/share/wecom-host-integration` 携带同一份集成层，
+  首次启动用 `flatpak-spawn --host` 自动安装，升级后按 payload 摘要检查并同步；
+  为此新增 `org.freedesktop.Flatpak` 会话总线权限。该能力不依赖宿主 MinGW，
+  `inspect-wecom-shadow.exe` 由打包机编译；其他宿主可选依赖仍按功能检查。
+- 卸载监视器使用本机 `flatpak list` 判断用户级和系统级的所有企业微信应用；
+  最后一个引用移除后按 `.installed-files.json` 删除集成文件，停止并禁用项目服务，
+  保留用户新增文件及运行数据。它和安装器共用锁，并在清理前复查重装状态。
+  `make uninstall-user` 提供相同的手动卸载入口；不使用 `--delete-data`。
 - `scripts/install-native-richedit.sh /path/to/riched20.dll` 校验并安装用户自备
   RichEdit 到独立数据目录，不修改正式 Wine 前缀。
 - `make dist` 生成排序、固定时间戳和固定 owner 的源码归档及 SHA-256 文件。
@@ -101,7 +112,9 @@ make deepin-flatpak-local
   公共资源。字体取自本机 Windows 字体目录及 Noto/DejaVu，并记录 `fonts.sha256`，字体二进制
   只进入本机私有包。Wine 10 Portal 同时构建并安装 `comdlg32` 和 `shell32`，覆盖旧式目录选择；
   `make shared-wecom-app`
-  只重新封装已安装的企业微信，不下载或升级客户端。完整构建同时导出基础包和应用层，
+  复用已安装基础包、重新封装已安装的企业微信并更新宿主集成，不下载或升级客户端；
+  基础包缺失时才先构建基础包，并导出带 commit 标识的新应用 bundle。
+  完整构建同时导出基础包和应用层，
   基础包私有仓库默认位于 `~/.local/share/shared-wine-flatpak/repo`。跨机安装须先安装
   基础包，再安装应用层；完整构建在 `artifacts/deepin-private/` 同时生成两个 bundle
   及各自 SHA-256。卸载任一应用不会自动删除基础包，另一应用可继续使用。

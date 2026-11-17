@@ -11,7 +11,10 @@ SOURCE_DIR="$(flatpak info --user --show-location "${APP_ID}//${APP_BRANCH}")"
 CACHE_ROOT="${SHARED_WINE_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME}/.cache}/shared-wine-flatpak}"
 LOCAL_REPO="${WECOM_SHARED_APP_REPO:-${XDG_DATA_HOME:-${HOME}/.local/share}/wecom-flatpak-poc/deepin-flatpak-repo}"
 
-"${SCRIPT_DIR}/build-shared-wine-runtime.sh"
+if ! flatpak info --user "runtime/${SHARED_WINE_ID}//${SHARED_WINE_BRANCH}" >/dev/null 2>&1; then
+    "${SCRIPT_DIR}/build-shared-wine-runtime.sh"
+fi
+mkdir -p "${CACHE_ROOT}"
 exec 9> "${CACHE_ROOT}/wecom-app.lock"
 flock -n 9 || exit 75
 APP_DIR="$(mktemp -d "${CACHE_ROOT}/wecom-app.XXXXXX")"
@@ -20,8 +23,10 @@ cp -a "${SOURCE_DIR}/metadata" "${APP_DIR}/metadata"
 # 已安装部署可能仍带旧菜单词，重建应用层时使用当前源码中的启动文件。
 install -m 0644 "${PROJECT_DIR}/desktop/${APP_ID}.desktop" \
     "${APP_DIR}/files/share/applications/${APP_ID}.desktop"
+install -m 0755 "${SCRIPT_DIR}/run-deepin-package.sh" "${APP_DIR}/files/bin/wecom-deepin"
+"${SCRIPT_DIR}/bundle-host-integration.sh" "${APP_DIR}"
 "${SCRIPT_DIR}/use-shared-wine-runtime.sh" "${APP_DIR}"
-flatpak build-finish "${APP_DIR}"
+flatpak build-finish --talk-name=org.freedesktop.Flatpak "${APP_DIR}"
 flatpak build-export --disable-fsync --update-appstream \
     --subject="WeCom application layer with shared Deepin Wine ${SHARED_WINE_BRANCH}" \
     "${LOCAL_REPO}" "${APP_DIR}" "${APP_BRANCH}"
@@ -30,4 +35,12 @@ flatpak remote-add --user --if-not-exists --no-gpg-verify \
 flatpak remote-modify --user --url="file://${LOCAL_REPO}" wecom-deepin-local
 flatpak install --user --noninteractive -y --reinstall --no-deps --no-related \
     wecom-deepin-local "${APP_ID}//${APP_BRANCH}"
+app_commit="$(flatpak info --user --show-commit "${APP_ID}//${APP_BRANCH}")"
+artifact_dir="${PROJECT_DIR}/artifacts/deepin-private"
+mkdir -p "${artifact_dir}"
+bundle="${artifact_dir}/${APP_ID}-host-integration-${app_commit:0:12}-x86_64.flatpak"
+flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+    "${LOCAL_REPO}" "${bundle}" "${APP_ID}" "${APP_BRANCH}"
+sha256sum "${bundle}" > "${bundle}.sha256"
 printf '已安装企业微信应用层；正在运行的实例会在下次启动使用共享基础包。\n'
+printf '带宿主集成的 Flatpak：%s\n' "${bundle}"

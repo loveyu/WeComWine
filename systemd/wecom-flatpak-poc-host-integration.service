@@ -1,0 +1,15 @@
+[Unit]
+Description=Manage WeCom host helpers and remove integration after Flatpak uninstall
+Wants=wecom-flatpak-poc-window-integration.service
+After=graphical-session.target wecom-flatpak-poc-window-integration.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/share/wecom-wine-flatpak/scripts/manage-wecom-host-integration.sh
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15s
+
+[Install]
+WantedBy=default.target

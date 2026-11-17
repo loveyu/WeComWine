@@ -306,23 +306,9 @@ printf '%s  %s\n' "${FONT_FILE_SHA256}" "${font_source}" | sha256sum --check -
 runtime_dependency_signature="${HELPER_SHA256}:${P7ZIP_SHA256}:${P7ZIP_FULL_SHA256}:${LIBCAPI_SHA256}:${LIBGPHOTO_SHA256}:${LIBGPHOTO_PORT_SHA256}:${LIBPCSCLITE_SHA256}:${LIBSANE_SHA256}:${LIBXML2_SHA256}:${LIBICU74_SHA256}"
 project_payload_sha256="$(
     cd "${PROJECT_DIR}"
-    sha256sum \
-        scripts/build-deepin-wine-flatpak.sh \
-        scripts/deepin-wine-wrapper.sh \
-        scripts/initialize-deepin-prefix.sh \
-        scripts/migrate-deepin-prefix-to-wine11.sh \
-        scripts/migrate-deepin-prefix-to-wine10.sh \
-        scripts/configure-emoji-font.sh \
-        scripts/configure-host-file-open.sh \
-        scripts/generate-appstream-catalog.py \
-        scripts/wecom-host-open.sh \
-        scripts/patch-wecom-cef.sh \
-        scripts/prepare-deepin-runtime.sh \
-        scripts/run-deepin-package.sh \
-        scripts/wecom-proxy-environment.sh \
-        desktop/io.github.loveyu.WeComWine.Deepin.desktop \
-        flatpak/io.github.loveyu.WeComWine.Deepin.metainfo.xml \
-        icons/hicolor/256x256/apps/io.github.loveyu.WeComWine.png | \
+    { find scripts icons systemd flatpak desktop patches tests -type f -print0 | \
+        LC_ALL=C sort -z | xargs -0 sha256sum;
+      sha256sum README.md TODO.md PACKAGING.md THIRD_PARTY.md VERSION; } | \
         sha256sum | awk '{print $1}'
 )"
 build_signature="${APP_ID}:${ENGINE_SHA256}:${PORTAL_WINE_BINARY_SHA256}:${PORTAL_COMDLG64_DLL_SHA256}:${PORTAL_COMDLG64_SO_SHA256}:${PORTAL_COMDLG32_DLL_SHA256}:${PORTAL_COMDLG32_SO_SHA256}:${PORTAL_EXPLORER64_SHA256}:${PORTAL_EXPLORER32_SHA256}:${WINE10_PORTAL_COMDLG64_DLL_SHA256}:${WINE10_PORTAL_COMDLG64_SO_SHA256}:${WINE10_PORTAL_COMDLG32_DLL_SHA256}:${WECOM_ADAPTER_SHA256}:${WECOM_ADAPTER_WININET32_SHA256}:${WECOM_ADAPTER_WININET64_SHA256}:${WECOM_ADAPTER_WINESERVER_SHA256}:${FONT_PACKAGE_SHA256}:${EMOJI_FONT_SHA256}:${EMOJI_FONT_LICENSE_SHA256}:${runtime_dependency_signature}:${project_payload_sha256}:normal-mode-v34-wine10-portal-new-wow64"
@@ -555,6 +541,7 @@ fi
 # Compat.i386 and GL32 need a real parent directory in the committed /app.
 # Flatpak cannot synthesize it later because the application tree is read-only.
 install -d "${APP_DIR}/files/lib/i386-linux-gnu"
+"${SCRIPT_DIR}/bundle-host-integration.sh" "${APP_DIR}"
 
 if [[ ! -f "${BUILD_ROOT}/finished" ]] || \
    [[ "$(<"${BUILD_ROOT}/finished")" != "${build_signature}" ]]; then
@@ -564,6 +551,7 @@ if [[ ! -f "${BUILD_ROOT}/finished" ]] || \
         --share=ipc \
         --share=network \
         --talk-name=org.freedesktop.FileManager1 \
+        --talk-name=org.freedesktop.Flatpak \
         --socket=x11 \
         --socket=pulseaudio \
         --device=dri \

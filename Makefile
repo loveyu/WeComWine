@@ -6,12 +6,12 @@ DIST_DIR ?= dist
 SOURCE_DATE_EPOCH ?= 0
 ARCHIVE := $(DIST_DIR)/$(PROJECT)-$(VERSION).tar.gz
 
-.PHONY: all check install-user flatpak-bundles shared-wine-runtime shared-wecom-app deepin-wine10-portal deepin-flatpak-local publish-lan dist clean
+.PHONY: all check install-user uninstall-user flatpak-bundles shared-wine-runtime shared-wecom-app deepin-wine10-portal deepin-flatpak-local publish-lan dist clean
 
 all: check
 
 check:
-	@bash -n scripts/*.sh
+	@for script in scripts/*.sh; do bash -n "$$script" || exit; done
 	@bash -n scripts/install-release.sh.in
 	@bash tests/wecom-host-open.sh
 	@bash tests/wecom-proxy-environment.sh
@@ -20,7 +20,9 @@ check:
 	@bash tests/deepin-portal-isolation.sh
 	@bash tests/shared-wine-runtime.sh
 	@bash tests/wecom-window-integration.sh
+	@bash tests/wecom-shadow-cleanup.sh
 	@bash tests/install-user-integration.sh
+	@bash tests/host-integration-lifecycle.sh
 	@if command -v appstreamcli >/dev/null 2>&1; then \
 		appstreamcli validate --no-net flatpak/io.github.loveyu.WeComWine.Deepin.metainfo.xml; \
 	fi
@@ -31,9 +33,9 @@ check:
 	if command -v appstreamcli >/dev/null 2>&1; then \
 		appstreamcli validate --no-net "$$tmp_catalog"; \
 	fi
-	@python3 -c 'from pathlib import Path; paths = [Path("scripts/generate-appstream-catalog.py"), Path("scripts/manage-wecom-window-icon.py")]; [compile(path.read_text(), str(path), "exec") for path in paths]'
+	@python3 -c 'from pathlib import Path; [compile(path.read_text(), str(path), "exec") for path in Path("scripts").glob("*.py")]'
 	@test "$$(find patches/wine-portal -maxdepth 1 -type f -name '*.patch' | wc -l)" -eq 17
-	@test "$$(find patches/wine10-portal -maxdepth 1 -type f -name '*.patch' | wc -l)" -eq 1
+	@test "$$(find patches/wine10-portal -maxdepth 1 -type f -name '*.patch' | wc -l)" -eq 2
 	@if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && \
 		git ls-files | grep -Eiq '\.(7z|deb|exe|msi|dll|ttf|ttc|otf|bundle|flatpak)$$'; then \
 		echo '错误：仓库中不能包含安装包或二进制发行制品' >&2; exit 1; \
@@ -42,6 +44,9 @@ check:
 
 install-user: check
 	@./scripts/install-user.sh
+
+uninstall-user:
+	@bash scripts/uninstall-user.sh
 
 flatpak-bundles: check
 	@./scripts/package-flatpaks.sh

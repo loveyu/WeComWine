@@ -1,0 +1,34 @@
+From: wecom-wine-flatpak <noreply@example.invalid>
+Subject: [PATCH] comdlg32: export portal Unix calls for new WoW64
+
+The Deepin engine runs 32-bit applications with a 64-bit Unix library. Wine
+looks up __wine_unix_call_wow64_funcs for those callers; exporting only the
+native table leaves __wine_unixlib_handle unset and makes every portal call
+fall back to the Wine dialog with STATUS_NOT_SUPPORTED.
+
+All portal parameters use fixed-width scalars and inline arrays, so the
+native and WoW64 callers can share the same functions without pointer
+conversion.
+---
+ dlls/comdlg32/unixlib.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/dlls/comdlg32/unixlib.c b/dlls/comdlg32/unixlib.c
+--- a/dlls/comdlg32/unixlib.c
++++ b/dlls/comdlg32/unixlib.c
+@@ -66,3 +66,15 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
+ };
+ 
+ C_ASSERT( ARRAYSIZE(__wine_unix_call_funcs) == unix_portal_is_available + 1 );
++
++#ifdef _WIN64
++/* Portal parameters contain no pointers and have the same layout in WoW64. */
++const unixlib_entry_t __wine_unix_call_wow64_funcs[] =
++{
++    unix_portal_open_file_wrapper,
++    unix_portal_save_file_wrapper,
++    unix_portal_is_available_wrapper,
++};
++
++C_ASSERT( ARRAYSIZE(__wine_unix_call_wow64_funcs) == unix_portal_is_available + 1 );
++#endif

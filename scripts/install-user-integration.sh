@@ -32,6 +32,7 @@ active_runner=''
 if [[ -s "${RUNNER_STATE_FILE}" ]]; then
     active_runner="$(<"${RUNNER_STATE_FILE}")"
 fi
+active_runner="${WECOM_HOST_APP_ID:-${active_runner}}"
 
 if [[ "${active_runner}" == "${DEEPIN_FLATPAK_APP}" ]]; then
     # The Deepin Flatpak exports its own desktop file.  Keeping this legacy

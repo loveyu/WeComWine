@@ -4,6 +4,9 @@ set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "${SCRIPT_DIR}/common.sh"
+load_desktop_environment
+exec 8> "${XDG_RUNTIME_DIR:-${STATE_DIR}}/wecom-image-clipboard.lock"
+flock -n 8 || exit 0
 
 STATUS_FILE="${STATE_DIR}/image-clipboard-bridge.status"
 poll_interval="${WECOM_IMAGE_CLIPBOARD_POLL_INTERVAL:-0.5}"
@@ -26,7 +29,8 @@ cleanup() {
     rm -f -- "${png_file}" "${bmp_file}"
     rmdir -- "${working_dir}" 2>/dev/null || true
 }
-trap cleanup EXIT TERM INT
+trap cleanup EXIT
+trap 'exit 0' TERM INT
 
 last_bitmap_sha256=''
 had_image=0
@@ -42,8 +46,9 @@ while :; do
         bitmap_sha256="$(sha256sum "${bmp_file}" | awk '{print $1}')"
         if (( had_image == 0 )) || \
            [[ "${bitmap_sha256}" != "${last_bitmap_sha256}" ]]; then
+            # xclip 会驻留维护剪贴板，不能继续持有桥接脚本的单实例锁。
             if xclip -selection clipboard -target image/bmp -in \
-                < "${bmp_file}"; then
+                8>&- < "${bmp_file}"; then
                 dimensions="$(magick identify -format '%wx%h' \
                     "${png_file}" 2>/dev/null || printf 'unknown')"
                 write_status "${STATUS_FILE}" "bridged" \

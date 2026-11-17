@@ -12,6 +12,12 @@ if ! flock -n 9; then
     exit 0
 fi
 
+if [[ -x /app/share/wecom-host-integration/scripts/ensure-host-integration.sh ]]; then
+    if ! /app/share/wecom-host-integration/scripts/ensure-host-integration.sh; then
+        printf '企业微信宿主集成安装失败，详情见启动输出；继续启动客户端。\n' >&2
+    fi
+fi
+
 /app/share/wecom-deepin/initialize-prefix.sh
 /app/share/wecom-deepin/migrate-prefix-to-wine10.sh
 /app/share/wecom-deepin/configure-emoji-font.sh

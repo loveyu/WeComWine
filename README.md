@@ -95,11 +95,31 @@ Portal 文件入口、外部浏览器和内置 CEF 网页已完成当前 Wine 11
 
 ## 开发检查与安装
 
+新版 Deepin Flatpak 已携带完整宿主集成，首次启动会自动安装到
+`~/.local/share/wecom-wine-flatpak` 并启用用户服务；以后更新应用，在新版应用
+下次启动时同步包内脚本，不必另外下载源码。包含顶栏/工作区修正、残留阴影
+清理、窗口图标和图片剪贴板桥接，也携带其他安装、诊断和维护脚本。
+Flatpak 安装事务本身不执行宿主脚本，因此这一步发生在首次启动时。
+
+宿主仍需提供 `python3`、X11 `libX11` 和 `xprop`/`xwininfo`/`xdotool`，工作区
+修正另需 `wmctrl`，图标规范化另需 ImageMagick `magick`，图片剪贴板另需
+`copyq`/`magick`/`xclip`；缺少某项时对应功能记录日志并跳过，不自动用 sudo
+安装系统软件。阴影查询的 Win32 程序已在包内编译，目标机器不需要 MinGW。
+
+源码部署仍可使用：
+
 ```bash
 make check
 make install-user
 systemctl --user enable --now wecom-flatpak-poc.target
 ```
+
+卸载最后一个企业微信 Flatpak 后，用户服务在约 5 秒内自动停止辅助程序并按
+安装清单删除脚本、用户服务、项目桌面入口及图标；如果服务当时未运行，则在
+下次登录时清理。Wine 前缀、账号、聊天数据、日志、缓存、其他应用和共享 Wine
+基础包均保留；安装目录中用户自行添加的文件也保留。仍安装另一个企业微信
+应用 ID 或分支时，继续保留共用集成。需要手动只卸载宿主集成，可在源码目录
+执行 `make uninstall-user`；若 Flatpak 仍安装，下次启动会重新部署。
 
 ## Flatpak 多包构建与安装
 
@@ -175,7 +195,9 @@ journalctl --user -u wecom-flatpak-poc-app.service -f
 进程退出后继续等待更新器完成（最长 15 分钟），再清理本次 Flatpak 实例。
 
 独立的 `wecom-flatpak-poc-window-integration.service` 默认管理最大化自绘顶栏，
-即使从 Flatpak 桌面图标直接启动企业微信也会生效。它只匹配属于最大化企业微信
+`make install-user` 会启用并立即启动该服务，后续登录时自动运行；它随图形会话
+停止，独立于企业微信主服务，即使停止主服务后从 Flatpak 桌面图标直接启动
+企业微信也会生效。它只匹配属于最大化企业微信
 主窗口、宽度与主窗口相同且高度为 24～96 像素的 ARGB `override-redirect`
 对话框；菜单、普通对话框和其他应用不会命中。切走企业微信时取消映射，重新
 激活时恢复映射，因而不会用透明度掩盖仍可截获点击的窗口。若自绘最大化按钮
@@ -184,6 +206,24 @@ journalctl --user -u wecom-flatpak-poc-app.service -f
 systemd override 中设置 `WECOM_MANAGE_TITLEBAR_OVERLAY=0` 关闭兼容处理。该功能
 依赖宿主已有的 `xdotool`、`xprop`、`xwininfo` 和 coreutils `stdbuf`，工作区修正
 另需 `wmctrl`；缺失时自动降级，不阻止企业微信启动。
+
+打开或切回企业微信主窗口时，窗口集成服务会异步检查一次残留阴影，只对
+owner 句柄已经失效的 `PerryShadowWnd` 发送正常关闭请求 `WM_CLOSE`。关闭前
+重新核对 HWND、XID、进程和 owner 状态；同一次前台停留不会反复触发，检查
+不阻塞顶栏同步，最长运行 15 秒。自动清理依赖下面的查询工具和 coreutils
+`timeout`，缺失时跳过；设置 `WECOM_CLEANUP_SHADOW=0` 可关闭自动清理。
+
+残留阴影也可通过 `scripts/inspect-wecom-shadow.sh` 只读识别，依赖宿主
+`flatpak`、`xwininfo` 和当前 X11 `DISPLAY`；从源码直接运行时另需
+`i686-w64-mingw32-gcc`，从包内安装时复用预编译程序。脚本在
+已运行的 Deepin Flatpak 内查询企业微信 `PerryShadowWnd`：阴影仍可见，而
+owner 已失效（`reason=owner-invalid`）或隐藏（`reason=owner-hidden`），300 毫秒
+后再次确认，并核对 X11 窗口仍映射。输出包含动态读取的 XID、HWND、进程 ID、
+owner 和位置尺寸，默认不修改窗口。手动清理使用
+`scripts/inspect-wecom-shadow.sh --cleanup`，也只关闭 owner 已失效的阴影；
+owner 仍有效但隐藏的窗口继续只报告。退出码为 0（未发现或清理请求完成）、
+1（只读模式发现残留）或 2（检查/清理失败）；查询时使用的临时文件结束后
+清理，不终止企业微信进程。
 
 Deepin Flatpak 的启动入口在独立前缀内持有非阻塞文件锁；重复点击桌面图标会
 直接复用当前运行状态，不会再次启动 `WXWork.exe`。Deepin runner 生效时，用户
@@ -205,6 +245,11 @@ user-driver 版本不匹配或 USER 锁断言，而完整 Deepin 引擎可将
 Wine 10.14 源码构建的 32/64 位 Portal `comdlg32` PE 和 64 位 Unix 模块，并覆盖包内
 `WINEPREDLL` 的同名 PE 模块，避免企业微信误载 Wine 11 ABI。两个开发者工具的
 Wine 11.17 构建目录不参与该构建。
+
+64 位 Unix 模块同时导出原生和 WoW64 调用表，使 32 位企业微信的发送文件、
+文件夹选择也能进入系统 Portal。缺少 WoW64 表时，即使已设置
+`WINE_FORCE_PORTAL=1`，后端句柄仍为空并退回 Wine 选择器；这类问题需更新
+共享 Wine 基础包并重新启动客户端，仅更新宿主脚本不会生效。
 
 企业微信具有独立的代理配置和连接路由，正式启动入口默认清除继承自宿主的
 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY` 等大小写环境变量，避免
