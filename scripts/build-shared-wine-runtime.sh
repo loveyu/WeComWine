@@ -57,7 +57,8 @@ while IFS= read -r relative_path; do
 done < "${PAYLOAD_LIST}"
 cp -a --reflink=auto "${SOURCE_FILES}/${adapter_path}" \
     "${FILES}/adapter-dlls"
-# SHBrowseForFolder 的 Portal 代码位于 shell32，不能只打包 comdlg32。
+# SHBrowseForFolder 的 Portal 代码位于 shell32；Deepin 32 位企业微信的
+# 图片粘贴还依赖 RichEdit 兼容补丁，以及供原生控件获取 DIB 的 OLE 数据介质映射。
 for arch in x86_64 i386; do
     build_arch=build64
     [[ "${arch}" != i386 ]] || build_arch=build32
@@ -66,6 +67,10 @@ for arch in x86_64 i386; do
     for directory in deepin-wine10-stable/lib/wine adapter-dlls; do
         install -m 0644 "${portal_build}/${build_arch}/dlls/comdlg32/${arch}-windows/comdlg32.dll" \
             "${FILES}/${directory}/${arch}-windows/comdlg32.dll"
+        install -m 0644 "${portal_build}/${build_arch}/dlls/riched20/${arch}-windows/riched20.dll" \
+            "${FILES}/${directory}/${arch}-windows/riched20.dll"
+        install -m 0644 "${portal_build}/${build_arch}/dlls/ole32/${arch}-windows/ole32.dll" \
+            "${FILES}/${directory}/${arch}-windows/ole32.dll"
     done
 done
 install -m 0755 "${portal_build}/build64/dlls/comdlg32/comdlg32.so" \

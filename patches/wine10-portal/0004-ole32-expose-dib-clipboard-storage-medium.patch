@@ -1,0 +1,24 @@
+From: wecom-wine-flatpak <noreply@example.invalid>
+Subject: [PATCH] ole32: expose DIB clipboard data as global memory
+
+Non-OLE clipboard images imported from X11 expose CF_DIB and CF_DIBV5.
+QueryGetData accepts these formats, but GetData rejects them with DV_E_TYMED
+because the storage medium lookup omits both bitmap formats. Advertise the
+same global-memory/stream media as other clipboard memory formats so native
+RichEdit and other OLE consumers can retrieve the image data.
+---
+ dlls/ole32/clipboard.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/dlls/ole32/clipboard.c b/dlls/ole32/clipboard.c
+--- a/dlls/ole32/clipboard.c
++++ b/dlls/ole32/clipboard.c
+@@ -1197,6 +1197,8 @@ static DWORD get_tymed_from_nonole_cf(UINT cf)
+     case CF_OEMTEXT:
+     case CF_UNICODETEXT:
+     case CF_HDROP:
++    case CF_DIB:
++    case CF_DIBV5:
+         return TYMED_ISTREAM | TYMED_HGLOBAL;
+     case CF_ENHMETAFILE:
+         return TYMED_ENHMF;

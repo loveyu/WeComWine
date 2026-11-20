@@ -34,6 +34,8 @@
   和服务，保留登录前缀、用户新增文件与共享基础包，目标机器无需 MinGW。
 - [x] 补齐新 WoW64 的 Portal Unix 调用表，修复 32 位企业微信在强制 Portal
   模式下仍退回 Wine 文件框的问题；打包时校验导出符号。
+- [x] Deepin Wine 10 图片剪贴板改由内置 RichEdit 直接读取 `CF_DIB/CF_DIBV5`，
+  避免替换厂商 wineserver，并保留企业微信兼容 OLE 图片对象回退。
 - [x] 企业微信 Wine DPI 自动跟随 KDE/X11 系统缩放，并支持显式倍率覆盖。
 - [x] 企业微信启动入口默认强制使用 KDE XDG Desktop Portal 文件选择器，
   避免 Win32 hook/事件监听器使 `auto` 策略回退到 Wine 原生对话框；保留
@@ -130,6 +132,10 @@
 
 ## 已有自动验证基线
 
+- [x] 复现 Deepin OLE 剪贴板的 DIB 格式查询成功但 `GetData` 返回
+  `DV_E_TYMED (0x80040069)`；补齐 `ole32` 数据介质映射及实际取数断言。
+- [x] 本轮 OLE 修复已安装到正式共享运行时并重启企业微信，用户确认截图粘贴
+  能显示图片；宿主集成服务保持 enabled，修复不依赖临时文件。系统整机重启未执行。
 - Portal：`GetOpenFileNameA/W`、`GetSaveFileNameA/W`、`IFileOpenDialog`、
   `IFileSaveDialog`、`SHBrowseForFolderW`、过滤器、多选和 hook 回退；D-Bus
   计数 `OpenFile=5`、`SaveFile=3`，新增强制策略下带 hook 仍进入 Portal 的

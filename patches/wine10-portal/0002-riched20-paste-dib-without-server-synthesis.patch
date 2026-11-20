@@ -1,0 +1,110 @@
+From: wecom-wine-flatpak <noreply@example.invalid>
+Subject: [PATCH] riched20: paste DIB clipboard data without server synthesis
+
+The Deepin Wine 10 wineserver carries vendor-specific protocol changes and
+cannot be replaced by the upstream server build. Its clipboard therefore does
+not synthesize CF_ENHMETAFILE from CF_DIB. Read the bitmap data directly from
+the clipboard so the X11 image/bmp bridge still reaches WeCom's OLE callback.
+---
+ dlls/riched20/editor.c | 79 ++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 79 insertions(+)
+
+--- a/dlls/riched20/editor.c
++++ b/dlls/riched20/editor.c
+@@ -2298,6 +2298,63 @@
+     return hr;
+ }
+ 
++static HRESULT paste_dib(ME_TextEditor *editor, FORMATETC *fmt, STGMEDIUM *med)
++{
++    BITMAPINFO *bi;
++    HGLOBAL data;
++    HDC hdc;
++    HBITMAP hbmp = NULL;
++    SIZEL sz = {0, 0};
++    unsigned int colors;
++    HRESULT hr = E_FAIL;
++
++    if (!OpenClipboard( NULL ))
++    {
++        ReleaseStgMedium( med );
++        return E_FAIL;
++    }
++    data = GetClipboardData( fmt->cfFormat );
++    bi = data ? GlobalLock( data ) : NULL;
++    if (!bi)
++    {
++        CloseClipboard();
++        ReleaseStgMedium( med );
++        return E_FAIL;
++    }
++
++    colors = bi->bmiHeader.biClrUsed;
++    if (!colors && bi->bmiHeader.biBitCount <= 8)
++        colors = 1u << bi->bmiHeader.biBitCount;
++
++    hdc = GetDC( 0 );
++    if (hdc)
++    {
++        hbmp = CreateDIBitmap( hdc, &bi->bmiHeader, CBM_INIT,
++                               (char *)(bi + 1) + colors * sizeof(RGBQUAD),
++                               bi, DIB_RGB_COLORS );
++        ReleaseDC( 0, hdc );
++    }
++    if (hbmp)
++    {
++        sz.cx = bi->bmiHeader.biWidth;
++        sz.cy = abs( bi->bmiHeader.biHeight );
++    }
++    GlobalUnlock( data );
++    CloseClipboard();
++    ReleaseStgMedium( med );
++
++    if (!hbmp) return E_FAIL;
++    hr = insert_static_object( editor, NULL, hbmp, &sz );
++    if (SUCCEEDED(hr))
++    {
++        ME_CommitUndo( editor );
++        ME_UpdateRepaint( editor, FALSE );
++    }
++    else
++        DeleteObject( hbmp );
++    return hr;
++}
++
+ static struct paste_format
+ {
+     FORMATETC fmt;
+@@ -2308,6 +2365,8 @@
+     {{ -1,             NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL }, paste_rtf, L"Rich Text Format" },
+     {{ CF_UNICODETEXT, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL }, paste_text },
+     {{ CF_ENHMETAFILE, NULL, DVASPECT_CONTENT, -1, TYMED_ENHMF },   paste_emf },
++    {{ CF_DIB,         NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL }, paste_dib },
++    {{ CF_DIBV5,       NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL }, paste_dib },
+     {{ 0 }}
+ };
+ 
+@@ -2360,9 +2419,20 @@
+         {
+             if (!check_only)
+             {
+-                hr = IDataObject_GetData( data, &format->fmt, &med );
+-                if (hr != S_OK) goto done;
+-                hr = format->paste( editor, &format->fmt, &med );
++                if (format->fmt.cfFormat == CF_DIB || format->fmt.cfFormat == CF_DIBV5)
++                {
++                    /* Wine's non-OLE clipboard bridge exposes DIB data through
++                     * GetClipboardData but cannot provide an OLE TYMED. */
++                    memset( &med, 0, sizeof(med) );
++                    med.tymed = TYMED_HGLOBAL;
++                    hr = format->paste( editor, &format->fmt, &med );
++                }
++                else
++                {
++                    hr = IDataObject_GetData( data, &format->fmt, &med );
++                    if (hr != S_OK) goto done;
++                    hr = format->paste( editor, &format->fmt, &med );
++                }
+             }
+             break;
+         }

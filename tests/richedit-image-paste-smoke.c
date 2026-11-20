@@ -105,6 +105,11 @@ static HRESULT STDMETHODCALLTYPE callback_QueryInsertObject(IRichEditOleCallback
         callback->standard_rejected = TRUE;
         return E_INVALIDARG;
     }
+    if (clsid && IsEqualCLSID(clsid, &CLSID_Picture_Dib) && storage)
+    {
+        callback->standard_rejected = TRUE;
+        return E_FAIL;
+    }
 
     callback->accepted_picture = clsid && IsEqualCLSID(clsid, &CLSID_WeComImage);
     callback->accepted_storage = storage == NULL;

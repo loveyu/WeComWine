@@ -35,11 +35,40 @@ static const WCHAR *standard_format_name(UINT format)
     }
 }
 
+static BOOL check_ole_dib(IDataObject *object, UINT format)
+{
+    FORMATETC fmt = {format, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    STGMEDIUM med = {0};
+    const BITMAPINFOHEADER *header = NULL;
+    SIZE_T size = 0;
+    BOOL valid = FALSE;
+    HRESULT hr;
+
+    if (!IsClipboardFormatAvailable(format)) return TRUE;
+    hr = IDataObject_GetData(object, &fmt, &med);
+    if (SUCCEEDED(hr) && med.tymed == TYMED_HGLOBAL && med.hGlobal)
+    {
+        size = GlobalSize(med.hGlobal);
+        if (size >= sizeof(*header)) header = GlobalLock(med.hGlobal);
+        if (header)
+        {
+            valid = header->biSize >= sizeof(*header) && header->biSize <= size &&
+                    header->biWidth > 0 && header->biHeight != 0;
+            GlobalUnlock(med.hGlobal);
+        }
+    }
+    wprintf(L"ole-get format=%ls hr=0x%08lx tymed=%lu size=%Iu valid=%d\n",
+            standard_format_name(format), (unsigned long)hr, med.tymed, size, valid);
+    if (SUCCEEDED(hr)) ReleaseStgMedium(&med);
+    return valid;
+}
+
 int wmain(void)
 {
     UINT format = 0;
     UINT png_format;
     unsigned int count = 0;
+    BOOL image_data_ok = TRUE;
     HRESULT hr;
 
     png_format = RegisterClipboardFormatW(L"PNG");
@@ -146,11 +175,18 @@ int wmain(void)
                     (unsigned long)IDataObject_QueryGetData(object, &format_dib),
                     (unsigned long)IDataObject_QueryGetData(object, &format_bitmap),
                     (unsigned long)IDataObject_QueryGetData(object, &format_enhmetafile));
+            if (!check_ole_dib(object, CF_DIB)) image_data_ok = FALSE;
+            if (!check_ole_dib(object, CF_DIBV5)) image_data_ok = FALSE;
             IDataObject_Release(object);
         }
+        else
+            image_data_ok = FALSE;
         OleUninitialize();
     }
     else
+    {
         wprintf(L"ole-initialize=0x%08lx\n", (unsigned long)hr);
-    return 0;
+        image_data_ok = FALSE;
+    }
+    return image_data_ok ? 0 : 2;
 }

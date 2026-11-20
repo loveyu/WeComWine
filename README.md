@@ -53,6 +53,13 @@ Times New Roman、符号和 emoji 等常见字体，并补充 Noto CJK 与 DejaV
 - KDE Wayland 下通过 CopyQ 观测新图片，将 `image/png` 私密临时转换为
   X11 `image/bmp`，使 Wine 可继续合成 `CF_DIB` 和 `CF_ENHMETAFILE`；
   文本剪贴板不受影响。
+- Deepin Wine 10 保留厂商 wineserver，通过内置 RichEdit 直接读取桥接的
+  `CF_DIB/CF_DIBV5`，再按企业微信兼容 CLSID 创建 OLE 图片对象。
+- Deepin 的原生 `msftedit.dll` 使用 OLE 剪贴板取图；`ole32` 为
+  `CF_DIB/CF_DIBV5` 提供有效数据介质，避免格式查询成功但实际取图返回
+  `DV_E_TYMED (0x80040069)`。剪贴板探针同时校验实际取得的图片数据。
+  修复通过共享运行时正式安装并由应用固定的扩展配置加载，系统重启后仍然有效；
+  更新运行时后需要完整退出并重新启动企业微信。
 - Fcitx5/XIM 预编辑、候选和中文上屏；候选框模式为 `overthespot`。
 - Deepin 共享包内置常用字体，独立 Wine 11 runner 继续只读复用宿主 Noto Sans CJK SC。
 - 每次启动读取 KDE/X11 的 `Xft.dpi` 并设置 Wine `LogPixels`，跟随系统缩放。

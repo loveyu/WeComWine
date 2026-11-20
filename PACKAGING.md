@@ -21,7 +21,7 @@
 
 应用层完整携带 Deepin/统信官方企业微信包
 `5.0.7.6005deepin11` 的适配目录、`files.7z`、企业微信 5.0.7.6005 预制前缀、
-原生 RichEdit、注册表和辅助文件。该单包不下载、封装或安装腾讯官方
+匹配 Wine 10 的图片粘贴 RichEdit、注册表和辅助文件。该单包不下载、封装或安装腾讯官方
 5.0.10.6025。企业微信运行路径使用完整 Deepin Wine 10.14 和匹配的
 `WINEPREDLL` 适配层；Wine 11 文件仍保留在基础包中供 Portal 辅助路径使用，但不与
 Wine 10 的窗口栈混合加载。
@@ -42,6 +42,10 @@ Portal；专用前缀的用户/机器 Classes 视图保持一致，避免 Wine 1
 模块；Deepin 单包另行从 Wine 10.14 源码构建同一 Portal 补丁的 32/64 位 PE 与
 64 位 Unix 模块，按 Deepin 新 WoW64 布局覆盖 Wine 10 引擎目录和包内
 `WINEPREDLL` 适配副本。
+Deepin 的原生 `msftedit.dll` 不经过内置 RichEdit 的 DIB 兼容路径；
+两种架构的 `ole32.dll` 也必须同时覆盖引擎和适配目录，使 OLE 消费者能取得
+`CF_DIB/CF_DIBV5` 的全局内存数据。仅检查 `QueryGetData` 成功不足以验证粘贴，
+须运行剪贴板探针确认 `GetData` 返回成功且图像头有效。
 64 位 `comdlg32.so` 必须导出 `__wine_unix_call_wow64_funcs`，构建时检查该符号，
 否则 32 位企业微信在强制 Portal 模式下仍会因后端句柄为空退回 Wine 对话框。
 两套构建缓存、构建清单和加载路径相互独立，不把 Wine 11 模块装入企业微信进程。
@@ -67,10 +71,10 @@ XDG Desktop Portal 系统选择器按次授权，不回退到 Wine 文件选择�
 Deepin 单包不叠加该安装包，只使用 Deepin 包内的匹配客户端；上述本机私有包仅限
 用户自有机器使用，不得上传或再分发。
 
-企业微信外部图片粘贴还需要上述可选 RichEdit 扩展。DLL 不得进入 Git、源码
-归档、公开 Flatpak 仓库或公开发行附件；私有 CI 通过受控文件路径注入并在构建
-前校验固定 SHA-256。组件缺失时企业微信仍可使用 Wine 内置 RichEdit 启动，但
-外部图片粘贴能力不作保证。
+独立 Portal runner 的企业微信外部图片粘贴还需要上述可选 RichEdit 扩展。DLL 不得
+进入 Git、源码归档、公开 Flatpak 仓库或公开发行附件；私有 CI 通过受控文件路径
+注入并在构建前校验固定 SHA-256。Deepin 应用层使用共享包内按 Wine 10 ABI 构建的
+RichEdit，不依赖该用户自备扩展。
 
 ## 当前可用入口
 

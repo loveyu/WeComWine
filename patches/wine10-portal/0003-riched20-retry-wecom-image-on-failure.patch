@@ -1,0 +1,18 @@
+From: wecom-wine-flatpak <noreply@example.invalid>
+Subject: [PATCH] riched20: retry WeCom image class after DIB rejection
+
+The Deepin RichEdit DIB path can report E_FAIL when the standard static
+picture has no OLE TYMED.  The WeCom callback accepts the private image class
+with a NULL storage, so apply the same compatibility retry to that result.
+---
+ dlls/riched20/caret.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/dlls/riched20/caret.c b/dlls/riched20/caret.c
+--- a/dlls/riched20/caret.c
++++ b/dlls/riched20/caret.c
+@@ -479,2 +479,2 @@ HRESULT editor_insert_oleobj(ME_TextEditor *editor, const REOBJECT *reo)
+-    if (hr == E_INVALIDARG &&
++    if ((hr == E_INVALIDARG || hr == E_FAIL) &&
+         (IsEqualCLSID(&reo->clsid, &CLSID_Picture_EnhMetafile) ||
+          IsEqualCLSID(&reo->clsid, &CLSID_Picture_Dib)))

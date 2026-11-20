@@ -169,6 +169,10 @@ wine10_portal_dialog_files=(
     "build64/dlls/comdlg32/x86_64-windows/comdlg32.dll"
     "build64/dlls/comdlg32/comdlg32.so"
     "build32/dlls/comdlg32/i386-windows/comdlg32.dll"
+    "build64/dlls/riched20/x86_64-windows/riched20.dll"
+    "build32/dlls/riched20/i386-windows/riched20.dll"
+    "build64/dlls/ole32/x86_64-windows/ole32.dll"
+    "build32/dlls/ole32/i386-windows/ole32.dll"
 )
 if [[ ! -f "${WINE10_PORTAL_BUILD}/output.sha256" ]]; then
     printf '缺少 Wine 10 Portal 输出清单：%s\n' \
@@ -311,7 +315,11 @@ project_payload_sha256="$(
       sha256sum README.md TODO.md PACKAGING.md THIRD_PARTY.md VERSION; } | \
         sha256sum | awk '{print $1}'
 )"
-build_signature="${APP_ID}:${ENGINE_SHA256}:${PORTAL_WINE_BINARY_SHA256}:${PORTAL_COMDLG64_DLL_SHA256}:${PORTAL_COMDLG64_SO_SHA256}:${PORTAL_COMDLG32_DLL_SHA256}:${PORTAL_COMDLG32_SO_SHA256}:${PORTAL_EXPLORER64_SHA256}:${PORTAL_EXPLORER32_SHA256}:${WINE10_PORTAL_COMDLG64_DLL_SHA256}:${WINE10_PORTAL_COMDLG64_SO_SHA256}:${WINE10_PORTAL_COMDLG32_DLL_SHA256}:${WECOM_ADAPTER_SHA256}:${WECOM_ADAPTER_WININET32_SHA256}:${WECOM_ADAPTER_WININET64_SHA256}:${WECOM_ADAPTER_WINESERVER_SHA256}:${FONT_PACKAGE_SHA256}:${EMOJI_FONT_SHA256}:${EMOJI_FONT_LICENSE_SHA256}:${runtime_dependency_signature}:${project_payload_sha256}:normal-mode-v34-wine10-portal-new-wow64"
+WINE10_PORTAL_RICHEDIT64_DLL_SHA256="$(sha256sum "${WINE10_PORTAL_BUILD}/build64/dlls/riched20/x86_64-windows/riched20.dll" | awk '{print $1}')"
+WINE10_PORTAL_RICHEDIT32_DLL_SHA256="$(sha256sum "${WINE10_PORTAL_BUILD}/build32/dlls/riched20/i386-windows/riched20.dll" | awk '{print $1}')"
+WINE10_PORTAL_OLE64_DLL_SHA256="$(sha256sum "${WINE10_PORTAL_BUILD}/build64/dlls/ole32/x86_64-windows/ole32.dll" | awk '{print $1}')"
+WINE10_PORTAL_OLE32_DLL_SHA256="$(sha256sum "${WINE10_PORTAL_BUILD}/build32/dlls/ole32/i386-windows/ole32.dll" | awk '{print $1}')"
+build_signature="${APP_ID}:${ENGINE_SHA256}:${PORTAL_WINE_BINARY_SHA256}:${PORTAL_COMDLG64_DLL_SHA256}:${PORTAL_COMDLG64_SO_SHA256}:${PORTAL_COMDLG32_DLL_SHA256}:${PORTAL_COMDLG32_SO_SHA256}:${PORTAL_EXPLORER64_SHA256}:${PORTAL_EXPLORER32_SHA256}:${WINE10_PORTAL_COMDLG64_DLL_SHA256}:${WINE10_PORTAL_COMDLG64_SO_SHA256}:${WINE10_PORTAL_COMDLG32_DLL_SHA256}:${WINE10_PORTAL_RICHEDIT64_DLL_SHA256}:${WINE10_PORTAL_RICHEDIT32_DLL_SHA256}:${WINE10_PORTAL_OLE64_DLL_SHA256}:${WINE10_PORTAL_OLE32_DLL_SHA256}:${WECOM_ADAPTER_SHA256}:${WECOM_ADAPTER_WININET32_SHA256}:${WECOM_ADAPTER_WININET64_SHA256}:${WECOM_ADAPTER_WINESERVER_SHA256}:${FONT_PACKAGE_SHA256}:${EMOJI_FONT_SHA256}:${EMOJI_FONT_LICENSE_SHA256}:${runtime_dependency_signature}:${project_payload_sha256}:normal-mode-v35-wine10-ole-dib"
 if [[ -f "${APP_DIR}/metadata" ]] && \
    { [[ ! -f "${BUILD_ROOT}/signature" ]] || \
      [[ "$(<"${BUILD_ROOT}/signature")" != "${build_signature}" ]]; }; then
@@ -439,11 +447,33 @@ flatpak build \
             /run/wine10-portal-build/build32/dlls/comdlg32/i386-windows/comdlg32.dll \
             /app/deepin-wine10-stable/lib/wine/i386-windows/comdlg32.dll
         install -m 0644 \
+            /run/wine10-portal-build/build64/dlls/riched20/x86_64-windows/riched20.dll \
+            /app/deepin-wine10-stable/lib/wine/x86_64-windows/riched20.dll
+        install -m 0644 \
+            /run/wine10-portal-build/build32/dlls/riched20/i386-windows/riched20.dll \
+            /app/deepin-wine10-stable/lib/wine/i386-windows/riched20.dll
+        install -m 0644 \
             /run/wine10-portal-build/build64/dlls/comdlg32/x86_64-windows/comdlg32.dll \
             /app/share/wecom-deepin/adapter/dlls/x86_64-windows/comdlg32.dll
         install -m 0644 \
             /run/wine10-portal-build/build32/dlls/comdlg32/i386-windows/comdlg32.dll \
             /app/share/wecom-deepin/adapter/dlls/i386-windows/comdlg32.dll
+        install -m 0644 \
+            /run/wine10-portal-build/build64/dlls/riched20/x86_64-windows/riched20.dll \
+            /app/share/wecom-deepin/adapter/dlls/x86_64-windows/riched20.dll
+        install -m 0644 \
+            /run/wine10-portal-build/build32/dlls/riched20/i386-windows/riched20.dll \
+            /app/share/wecom-deepin/adapter/dlls/i386-windows/riched20.dll
+        for arch in x86_64 i386; do
+            build_arch=build64
+            [[ "${arch}" != i386 ]] || build_arch=build32
+            for dll_root in /app/deepin-wine10-stable/lib/wine \
+                /app/share/wecom-deepin/adapter/dlls; do
+                install -m 0644 \
+                    "/run/wine10-portal-build/${build_arch}/dlls/ole32/${arch}-windows/ole32.dll" \
+                    "${dll_root}/${arch}-windows/ole32.dll"
+            done
+        done
         # deepin11 adds an application-specific wineserver to WINEPREDLL.  It
         # resolves l_intl.nls relative to its executable, so running it from
         # the adapter/dlls directory makes startup fail inside Flatpak.  Keep

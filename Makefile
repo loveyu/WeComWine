@@ -35,7 +35,7 @@ check:
 	fi
 	@python3 -c 'from pathlib import Path; [compile(path.read_text(), str(path), "exec") for path in Path("scripts").glob("*.py")]'
 	@test "$$(find patches/wine-portal -maxdepth 1 -type f -name '*.patch' | wc -l)" -eq 17
-	@test "$$(find patches/wine10-portal -maxdepth 1 -type f -name '*.patch' | wc -l)" -eq 2
+	@test "$$(find patches/wine10-portal -maxdepth 1 -type f -name '*.patch' | wc -l)" -eq 5
 	@if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && \
 		git ls-files | grep -Eiq '\.(7z|deb|exe|msi|dll|ttf|ttc|otf|bundle|flatpak)$$'; then \
 		echo '错误：仓库中不能包含安装包或二进制发行制品' >&2; exit 1; \

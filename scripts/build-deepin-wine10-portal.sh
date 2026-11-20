@@ -32,6 +32,15 @@ patch_files=(
     "${PROJECT_DIR}/patches/wine-portal/0005-shell32-route-SHBrowseForFolderW-through-portal-when.patch"
     "${PROJECT_DIR}/patches/wine-portal/0006-comdlg32-avoid-MAX_PATH-truncation-for-portal-items.patch"
     "${PROJECT_DIR}/patches/wine-portal/0007-comdlg32-handle-desktop-folder-initialization-failur.patch"
+    # Deepin 保留厂商 wineserver，不能替换为协议版本不同的上游构建；
+    # RichEdit 直接读取桥接过来的 DIB，避免依赖服务器合成 EMF。
+    "${PROJECT_DIR}/patches/wine-portal/0010-riched20-use-picture-clsid-for-static-images.patch"
+    "${PROJECT_DIR}/patches/wine-portal/0011-riched20-accept-existing-picture-cache.patch"
+    "${PROJECT_DIR}/patches/wine-portal/0012-riched20-persist-static-pictures-in-callback-storage.patch"
+    "${PROJECT_DIR}/patches/wine-portal/0013-riched20-retry-wecom-image-class.patch"
+    "${PROJECT_DIR}/patches/wine10-portal/0003-riched20-retry-wecom-image-on-failure.patch"
+    "${PROJECT_DIR}/patches/wine10-portal/0002-riched20-paste-dib-without-server-synthesis.patch"
+    "${PROJECT_DIR}/patches/wine10-portal/0004-ole32-expose-dib-clipboard-storage-medium.patch"
     "${PROJECT_DIR}/patches/wine-portal/0014-comdlg32-notify-portal-selection-before-file-ok.patch"
     "${PROJECT_DIR}/patches/wine-portal/0015-comdlg32-trace-file-dialog-event-callbacks.patch"
     "${PROJECT_DIR}/patches/wine-portal/0016-comdlg32-expose-portal-results-through-folder-view.patch"
@@ -158,7 +167,7 @@ patch_signature="$(
         sha256sum "${patch_files[@]}"
     } | sha256sum | awk '{print $1}'
 )"
-build_signature="${patch_signature}:new-wow64-shell32-v2"
+build_signature="${patch_signature}:new-wow64-ole-dib-v12"
 if [[ ! -f "${SOURCE_DIR}/.portal-patched" ]] || \
    [[ "$(<"${SOURCE_DIR}/.portal-patched")" != "${patch_signature}" ]]; then
     preserve_path "${SOURCE_DIR}"
@@ -182,6 +191,10 @@ output_paths=(
     "build32/dlls/comdlg32/i386-windows/comdlg32.dll"
     "build64/dlls/shell32/x86_64-windows/shell32.dll"
     "build32/dlls/shell32/i386-windows/shell32.dll"
+    "build64/dlls/riched20/x86_64-windows/riched20.dll"
+    "build32/dlls/riched20/i386-windows/riched20.dll"
+    "build64/dlls/ole32/x86_64-windows/ole32.dll"
+    "build32/dlls/ole32/i386-windows/ole32.dll"
 )
 if [[ -f "${BUILD_ROOT}/.complete" ]] && \
    [[ "$(<"${BUILD_ROOT}/.complete")" == "${build_signature}" ]] && \
@@ -231,7 +244,10 @@ flatpak build \
                 --disable-tests \
                 --without-opencl
         fi
-        make -j"${BUILD_JOBS}" dlls/comdlg32/all dlls/shell32/x86_64-windows/shell32.dll
+        make -j"${BUILD_JOBS}" dlls/comdlg32/all \
+            dlls/shell32/x86_64-windows/shell32.dll \
+            dlls/riched20/all \
+            dlls/ole32/x86_64-windows/ole32.dll
     '
 
 write_status "${STATUS_FILE}" build-wine32 "jobs=${BUILD_JOBS}"
@@ -259,10 +275,13 @@ flatpak build \
                 --without-opencl
         fi
         make -j"${BUILD_JOBS}" dlls/comdlg32/i386-windows/comdlg32.dll \
-            dlls/shell32/i386-windows/shell32.dll
+            dlls/shell32/i386-windows/shell32.dll \
+            dlls/riched20/i386-windows/riched20.dll \
+            dlls/ole32/i386-windows/ole32.dll
     '
 
-write_status "${STATUS_FILE}" verify-output "comdlg32 32/64-bit PE + 64-bit Unix"
+write_status "${STATUS_FILE}" verify-output \
+    "comdlg32/shell32/riched20/ole32 32/64-bit PE + 64-bit Unix"
 verify_output_type \
     "${BUILD64_DIR}/dlls/comdlg32/x86_64-windows/comdlg32.dll" \
     'PE32[+] executable.*x86-64'
@@ -277,6 +296,18 @@ verify_output_type \
     'PE32[+] executable.*x86-64'
 verify_output_type \
     "${BUILD32_DIR}/dlls/shell32/i386-windows/shell32.dll" \
+    'PE32 executable.*Intel (i386|80386)'
+verify_output_type \
+    "${BUILD64_DIR}/dlls/riched20/x86_64-windows/riched20.dll" \
+    'PE32[+] executable.*x86-64'
+verify_output_type \
+    "${BUILD32_DIR}/dlls/riched20/i386-windows/riched20.dll" \
+    'PE32 executable.*Intel (i386|80386)'
+verify_output_type \
+    "${BUILD64_DIR}/dlls/ole32/x86_64-windows/ole32.dll" \
+    'PE32[+] executable.*x86-64'
+verify_output_type \
+    "${BUILD32_DIR}/dlls/ole32/i386-windows/ole32.dll" \
     'PE32 executable.*Intel (i386|80386)'
 nm -D "${BUILD64_DIR}/dlls/comdlg32/comdlg32.so" | \
     grep -Eq ' [BD] __wine_unix_call_wow64_funcs$'
