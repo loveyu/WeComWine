@@ -118,10 +118,13 @@ make deepin-flatpak-local
   `make shared-wecom-app`
   复用已安装基础包、重新封装已安装的企业微信并更新宿主集成，不下载或升级客户端；
   基础包缺失时才先构建基础包，并导出带 commit 标识的新应用 bundle。
+  重新封装只读取 Flatpak 应用部署中的模板，不读取用户运行前缀或聊天数据；
+  使用当前源码的 AppStream 版本和宿主脚本，包括 Deepin 专用 bootstrap。
   完整构建同时导出基础包和应用层，
   基础包私有仓库默认位于 `~/.local/share/shared-wine-flatpak/repo`。跨机安装须先安装
   基础包，再安装应用层；完整构建在 `artifacts/deepin-private/` 同时生成两个 bundle
   及各自 SHA-256。卸载任一应用不会自动删除基础包，另一应用可继续使用。
+
 - `make deepin-wine10-portal` 只在企业微信仓库的独立缓存中构建 Wine 10.14
   Portal `comdlg32` 模块；`make deepin-flatpak-local` 会自动执行同一检查。它不读取、
   修改或复用微信/支付宝开发者工具的 Wine 11.17 构建目录。
@@ -139,6 +142,22 @@ make deepin-flatpak-local
   入口，固定校验摘要；它不负责获取微软文件。
 - 自建 runner 模式下 bootstrap 只安装 Gecko/Mono 扩展，不安装完整的
   `org.winehq.Wine` 应用；企业微信前缀落在新应用的用户级 Flatpak 数据目录。
+
+仅更新宿主集成可运行 `make shared-wecom-app`，无需重建历史 Wine 11 缓存。
+如果目标机器尚未安装包含图片粘贴修复的基础包，应同时导出并安装基础包：
+
+```bash
+flatpak build-bundle --runtime \
+  ~/.local/share/shared-wine-flatpak/repo Wine.Deepin.flatpak \
+  io.github.loveyu.Wine.Deepin 10.14deepin11-25.08
+flatpak install --user ./Wine.Deepin.flatpak
+flatpak install --user ./io.github.loveyu.WeComWine.Deepin-host-integration-COMMIT-x86_64.flatpak
+flatpak run --user io.github.loveyu.WeComWine.Deepin
+```
+
+最后一步在启动前校验并同步包内宿主脚本。后续客户端内置升级保留现有前缀，
+bootstrap 不调用通用 Wine 11；Flatpak 升级沿用同一 App ID 和共享运行时分支。
+升级后需复验实际加载的 Deepin Wine 10 模块与真实图片粘贴预览。
 
 Flatpak runner 的权威构建实现是 `scripts/build-portal-wine.sh`；
 `scripts/ci-package-flatpaks.sh` 在 CI 节点完成传统 WoW64 配对构建并调用

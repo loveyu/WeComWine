@@ -23,6 +23,11 @@ cp -a "${SOURCE_DIR}/metadata" "${APP_DIR}/metadata"
 # 已安装部署可能仍带旧菜单词，重建应用层时使用当前源码中的启动文件。
 install -m 0644 "${PROJECT_DIR}/desktop/${APP_ID}.desktop" \
     "${APP_DIR}/files/share/applications/${APP_ID}.desktop"
+install -m 0644 "${PROJECT_DIR}/flatpak/${APP_ID}.metainfo.xml" \
+    "${APP_DIR}/files/share/metainfo/${APP_ID}.metainfo.xml"
+python3 "${SCRIPT_DIR}/generate-appstream-catalog.py" \
+    "${PROJECT_DIR}/flatpak/${APP_ID}.metainfo.xml" \
+    "${APP_DIR}/files/share/app-info/xmls/${APP_ID}.xml.gz"
 install -m 0755 "${SCRIPT_DIR}/run-deepin-package.sh" "${APP_DIR}/files/bin/wecom-deepin"
 "${SCRIPT_DIR}/bundle-host-integration.sh" "${APP_DIR}"
 "${SCRIPT_DIR}/use-shared-wine-runtime.sh" "${APP_DIR}"

@@ -64,3 +64,14 @@ fi
 [[ "${unknown_exit}" == 73 ]]
 grep -Fq '为避免混用其他安装包，拒绝覆盖。' "${unknown_output}"
 [[ -f "${unknown_prefix}/system.reg" ]]
+
+# 包标记只标识前缀来源；内置升级后的客户端无需匹配初始版本摘要。
+updated_prefix="${TEST_ROOT}/updated-prefix"
+updated_program="${updated_prefix}/drive_c/Program Files (x86)/WXWork/WXWork.exe"
+mkdir -p "$(dirname -- "${updated_program}")"
+printf '5.0.7.6005deepin11\n' > "${updated_prefix}/.deepin-wecom-package"
+printf 'updated-client\n' > "${updated_program}"
+printf 'login-data\n' > "${updated_prefix}/user.reg"
+WINEPREFIX="${updated_prefix}" bash "${INITIALIZER}"
+[[ "$(<"${updated_program}")" == updated-client ]]
+[[ "$(<"${updated_prefix}/user.reg")" == login-data ]]

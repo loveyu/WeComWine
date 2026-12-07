@@ -68,14 +68,14 @@ if grep -Fq 'enable' "${MOCK_SYSTEMCTL_LOG}"; then
 fi
 
 # 修改包内脚本及其清单，模拟 Flatpak 升级后下一次启动自动同步。
-printf '\n# lifecycle-upgrade\n' >> "${payload}/scripts/manage-wecom-window-icon.sh"
+printf '\n# lifecycle-upgrade\n' >> "${payload}/scripts/bootstrap.sh"
 python3 - "${payload}" <<'PY'
 import hashlib
 from pathlib import Path
 import sys
 
 root = Path(sys.argv[1])
-name = "scripts/manage-wecom-window-icon.sh"
+name = "scripts/bootstrap.sh"
 manifest = root / "host-integration.sha256"
 lines = manifest.read_text().splitlines()
 manifest.write_text("\n".join(
@@ -84,7 +84,12 @@ manifest.write_text("\n".join(
 ) + "\n")
 PY
 bash "${payload}/scripts/ensure-host-integration.sh" --host > "${test_root}/upgrade.log"
-grep -Fq '# lifecycle-upgrade' "${WECOM_INSTALL_ROOT}/scripts/manage-wecom-window-icon.sh"
+cmp "${payload}/scripts/bootstrap.sh" "${WECOM_INSTALL_ROOT}/scripts/bootstrap.sh"
+
+# 宿主旧脚本或本地修改也必须从当前 Flatpak 恢复，不能只比较清单文件。
+printf '# old bootstrap\n' > "${WECOM_INSTALL_ROOT}/scripts/bootstrap.sh"
+bash "${payload}/scripts/ensure-host-integration.sh" --host > "${test_root}/repair.log" 2>&1
+cmp "${payload}/scripts/bootstrap.sh" "${WECOM_INSTALL_ROOT}/scripts/bootstrap.sh"
 
 mkdir -p "${XDG_STATE_HOME}/wine-prefix" "${XDG_DATA_HOME}/flatpak/runtime/shared-wine"
 printf 'login-data\n' > "${XDG_STATE_HOME}/wine-prefix/user.txt"

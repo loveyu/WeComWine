@@ -17,6 +17,7 @@ check:
 	@bash tests/wecom-proxy-environment.sh
 	@bash tests/emoji-font-configuration.sh
 	@bash tests/deepin-first-launch.sh
+	@bash tests/deepin-bootstrap.sh
 	@bash tests/deepin-portal-isolation.sh
 	@bash tests/shared-wine-runtime.sh
 	@bash tests/wecom-window-integration.sh

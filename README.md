@@ -201,6 +201,13 @@ journalctl --user -u wecom-flatpak-poc-app.service -f
 正式前缀允许企业微信内置更新和组件安装。检测到内置更新包时，启动入口会在主
 进程退出后继续等待更新器完成（最长 15 分钟），再清理本次 Flatpak 实例。
 
+Deepin 模式的 bootstrap 使用包内前缀初始化器，不下载腾讯安装器或调用通用
+Wine 11 的 `wineboot`、`winecfg`。已有 Deepin 前缀会保留内置升级后的客户端，
+启动仍使用共享 Deepin Wine 10 的 `ole32` 图片粘贴修复。更新 Flatpak 后先完整
+退出客户端，再从 Deepin 桌面入口启动一次，以自动同步新版宿主脚本；更新共享
+基础包时也需完整重启客户端。客户端升级与 Wine/适配层升级分别进行，新客户端
+版本仍须复验真实输入框的图片预览，不能仅凭包安装成功认定兼容。
+
 独立的 `wecom-flatpak-poc-window-integration.service` 默认管理最大化自绘顶栏，
 `make install-user` 会启用并立即启动该服务，后续登录时自动运行；它随图形会话
 停止，独立于企业微信主服务，即使停止主服务后从 Flatpak 桌面图标直接启动
