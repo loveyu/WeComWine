@@ -402,6 +402,78 @@ RichEdit 调用路径或企业微信自身的布局递归。此前两次转储�
 定时取消映射阴影的方案也会被企业微信自动恢复，因此已删除阴影抑制脚本、
 启动诊断开关和定时服务。
 
+## 常见问题
+
+**主屏右上角出现无法隐藏的“关闭”白框，挡住其他窗口的点击。**
+企业微信 tooltip 未随指针离开而隐藏并残留（触发路径疑似为指针经屏幕边缘
+离开主屏）。窗口表现为 `wxwork.exe` 名下无标题、约 27×18 逻辑像素的小窗，
+可在 KWin 窗口列表中看到，但不在 XWayland `xwininfo` 树内。完整退出并重启
+企业微信即可清除；需要保留登录态时可用 KWin 脚本精准关闭，企业微信会延迟
+数秒处理，不要重复执行：
+
+```bash
+cat > /tmp/close-stuck-wecom-tooltip.js <<'EOF'
+for (const w of workspace.windowList())
+    if (w.resourceClass === "com.qq.weixin.work.deepin" && !w.caption &&
+        w.frameGeometry.width > 1 && w.frameGeometry.width < 60 &&
+        w.frameGeometry.height < 60)
+        w.close();
+EOF
+SID=$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript \
+  /tmp/close-stuck-wecom-tooltip.js wecomTooltipFix)
+qdbus6 org.kde.KWin /Scripting/Script$SID org.kde.kwin.Script.run
+```
+
+**最大化企业微信切到后台后，右上角自绘按钮仍挡住前台应用点击。**
+确认 `wecom-flatpak-poc-window-integration.service` 正常运行，必要时重启
+`wecom-flatpak-poc.target`；服务命中条件与关闭方式见「日常维护」。
+
+**主窗口已关闭但屏幕残留灰色阴影框。**
+owner 已失效的 `PerryShadowWnd` 残留。用 `scripts/inspect-wecom-shadow.sh`
+只读确认，加 `--cleanup` 清理；主窗口重新激活时也会自动清理一次。
+
+**内置网页、企业微信文档或邮件白屏，renderer 以 `EXCEPTION_BREAKPOINT`
+退出。**
+CEF 107 对 Wine `VirtualProtect` 返回 `PAGE_WRITECOPY` 的旧断言所致，启动
+入口会定点修补并保留摘要备份；检查前缀内 `cef-compat.status`，不要手工
+替换 `libcef.dll`。
+
+**含图片聊天触发主进程 `0xc00000fd` 栈溢出。**
+历史转储与已删除的阴影抑制器存在时序关联，删除后未复现，根因未查明；再次
+出现时采集转储与触发前操作继续定位，不要预先归因原生 RichEdit。
+
+**搜索面板打开后无结果显示。**
+多因跨版本混用 Deepin `user32`/`win32u`/`winex11` 与 Wine 11 引发
+user-driver ABI 不匹配；保持企业微信 5.0.7.6005、适配层与 Deepin Wine
+10.14 的固定组合，不单独替换引擎模块。
+
+**emoji 显示为方块或空白。**
+包内 Noto Emoji 注入在更新后未同步；完整退出客户端，再从桌面入口启动一次
+重新注入字体。
+
+**文件选择弹出 Wine 原生对话框而非 KDE 选择器。**
+确认没有设置 `WECOM_FORCE_PORTAL=0`；强制策略仍退回 Wine 选择器时，多为
+共享基础包缺少 WoW64 Portal 调用表，更新共享基础包并完整重启客户端，仅更新
+宿主脚本无效。
+
+**桌面代理开启后企业微信消息连不上。**
+启动入口默认清除 `HTTP_PROXY`、`HTTPS_PROXY` 等变量以保护消息长连接；确需
+继承宿主代理时设置 `FORCE_ENABLE_PROXY_WECOM=1`。
+
+**状态检查提示 `package`/`engine`/`verified` 与基线不符，或出现状态 73 与
+`.wine10-migration-backup`。**
+先 `make install-user` 重新部署脚本再核对；恢复时不要执行
+`flatpak uninstall --delete-data`，也不要删除整个 Wine 前缀，步骤见
+「Deepin 稳定基线与恢复检查」。
+
+**冷启动比以往慢约 14 秒。**
+原生 Win2k `riched20.dll` 的已知开销；不需要原生图片粘贴路径时可用
+`WECOM_NATIVE_RICHEDIT=0` 回退内置 RichEdit。
+
+**界面缩放与桌面不一致。**
+缩放自动检测失败时回退 100%；用 `WECOM_SCALE_FACTOR` 显式覆盖，允许
+0.5～4。
+
 ## 构建定制 runner
 
 ```bash
