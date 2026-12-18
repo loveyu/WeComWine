@@ -928,6 +928,7 @@ class ImageClipboardBridge:
             if owns:
                 self.host.release()
                 self._last_bmp_sha256 = ""
+                write_status(self.status_file, "watching", f"source={self.source.mode},mode=x11-no-incr")
             return
 
         if MARKER_MIME in types and owns and current_token:
@@ -943,6 +944,7 @@ class ImageClipboardBridge:
             if owns:
                 self.host.release()
                 self._last_bmp_sha256 = ""
+                write_status(self.status_file, "watching", f"source={self.source.mode},mode=x11-no-incr")
             return
 
         text_mime = find_plain_text_mime(types)
@@ -952,6 +954,7 @@ class ImageClipboardBridge:
                 if owns:
                     self.host.release()
                     self._last_bmp_sha256 = ""
+                    write_status(self.status_file, "watching", f"source={self.source.mode},mode=x11-no-incr")
                 return
 
         raw_bytes = self.source.read_mime(image_mime, timeout=5.0)

@@ -23,7 +23,7 @@ readonly WECOM_ADAPTER_URL="https://pro-store-packages.uniontech.com/appstore/po
 readonly WECOM_ADAPTER_WININET32_SHA256="c629a1b069bf266b09d1bd41edbd2652ded5099049cb31c48f3091e4675f6984"
 readonly WECOM_ADAPTER_WININET64_SHA256="ff2cf72f844e59f0430fea93e051d956fff33541871149e2fec39fc4c9b7089e"
 readonly WECOM_ADAPTER_WINESERVER_SHA256="384cb295924d70b6f59f10e744b39b15c47e0f5000bf2e92acab07302859d99f"
-readonly PACKAGE_DATE="20261218.2"
+readonly PACKAGE_DATE="20261218.3"
 readonly PACKAGE_RELEASE_DATE="2026-12-18"
 readonly PACKAGE_VERSION="${PACKAGE_DATE}-${WECOM_ADAPTER_VERSION}"
 readonly FONT_VERSION="0.2.0-beta-3.1"
@@ -490,6 +490,9 @@ flatpak build \
                 install -m 0644 \
                     "/run/wine10-portal-build/${build_arch}/dlls/ole32/${arch}-windows/ole32.dll" \
                     "${dll_root}/${arch}-windows/ole32.dll"
+                install -m 0755 \
+                    "/run/wine10-portal-build/${build_arch}/programs/explorer/${arch}-windows/explorer.exe" \
+                    "${dll_root}/${arch}-windows/explorer.exe"
             done
         done
         # deepin11 adds an application-specific wineserver to WINEPREDLL.  It

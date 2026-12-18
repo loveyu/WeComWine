@@ -68,6 +68,11 @@ rm -f -- \
 if ! "${INSTALL_ROOT}/scripts/remove-stale-kwin-rule.sh"; then
     printf '历史 KWin 规则清理跳过（不影响继续安装宿主集成）。\n' >&2
 fi
+if [[ "${WECOM_INSTALL_KWIN_FOCUS_RULE:-1}" != "0" ]]; then
+    if ! "${INSTALL_ROOT}/scripts/manage-wecom-kwin-focus-rule.sh" --install; then
+        printf 'KWin 弹窗焦点规则配置跳过（不影响继续安装宿主集成）。\n' >&2
+    fi
+fi
 
 install -m 644 "${SOURCE_ROOT}/README.md" "${INSTALL_ROOT}/README.md"
 install -m 644 "${SOURCE_ROOT}/TODO.md" "${INSTALL_ROOT}/TODO.md"

@@ -135,12 +135,13 @@ source.data = {"image/bmp": bmp2}
 bridge.sync_once()
 assert len(host.published) == 2
 
-# 4. 复制纯文本时释放旧图片选区，不残留旧图
+# 4. 复制纯文本时释放旧图片选区，不残留旧图，并同步刷新状态为 watching
 source.types = ["text/plain;charset=utf-8"]
 source.data = {"text/plain;charset=utf-8": b"hello"}
 bridge.sync_once()
 assert host.released == 1
 assert not host.owns
+assert "stage=watching" in status_file.read_text(encoding="utf-8")
 
 # 5. 同时包含非空纯文本和图片时，优先保留文本不抢占
 source.types = ["text/plain", "image/bmp"]

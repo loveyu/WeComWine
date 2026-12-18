@@ -28,6 +28,12 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="20261218.3-5.0.7.6005deepin11" date="2026-12-18">
+      <description>
+        <p>Route explorer.exe /select in Deepin Wine 10 through the host file manager, automate the KWin focus-stealing rule for image preview dialogs, clean up stuck WeCom tooltip windows on focus leave, and keep clipboard bridge status synced when switching back to text.</p>
+        <p xml:lang="zh-CN">为 Deepin Wine 10 补齐 explorer.exe /select 宿主文件管理器路由，将图片预览窗 KWin 焦点规则纳入自动安装与卸载清理，在失焦时自动清理主屏右上角残留 tooltip 白框，并同步剪贴板桥接切回文本时的状态文件。</p>
+      </description>
+    </release>
     <release version="20261218.2-5.0.7.6005deepin11" date="2026-12-18">
       <description>
         <p>Harden Wine 10 riched20/comdlg32 portal patches (correct DIB twips scaling, ownership, D-Bus signal ordering, and COM vtable stubs), deduplicate CopyQ transparent PNG clipboard entries, switch host helpers to event-driven execution, and make runtime/build scripts atomic and leak-free.</p>

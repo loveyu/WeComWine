@@ -12,6 +12,8 @@ cleanup_started=0
 wmctrl_available=0
 shadow_cleanup_available=0
 shadow_cleanup_pid=''
+tooltip_cleanup_available=0
+tooltip_cleanup_pid=''
 last_active_window=''
 last_non_wecom_active_window=''
 last_scan_found_wecom=0
@@ -165,14 +167,34 @@ sync_window() {
     fi
 }
 
+trigger_tooltip_cleanup() {
+    (( tooltip_cleanup_available != 0 )) || return 0
+    if [[ -n "${tooltip_cleanup_pid}" ]]; then
+        if kill -0 "${tooltip_cleanup_pid}" 2>/dev/null; then
+            return 0
+        fi
+        wait "${tooltip_cleanup_pid}" 2>/dev/null || true
+    fi
+    log 'tooltip-cleanup triggered on WeCom focus leave'
+    timeout -k 3s 8s "${SCRIPT_DIR}/cleanup-wecom-stuck-tooltip.sh" &
+    tooltip_cleanup_pid=$!
+}
+
 trigger_shadow_cleanup() {
     local current_active_window="$1"
     local properties=''
+    local was_wecom_active=0
 
     [[ "${current_active_window}" != "${last_active_window}" ]] || return 0
+    if [[ -n "${last_active_window}" ]]; then
+        was_wecom_active=1
+    fi
     # A new active window may publish its hints after the activation event.
     # Cache confirmed non-WeCom windows so idle scans do not re-query xprop.
     last_active_window=''
+    if (( was_wecom_active != 0 )); then
+        trigger_tooltip_cleanup
+    fi
     (( shadow_cleanup_available != 0 )) || return 0
     [[ -n "${current_active_window}" && "${current_active_window}" != '0x0' ]] || {
         last_non_wecom_active_window="${current_active_window}"
@@ -273,6 +295,10 @@ cleanup() {
         kill "${shadow_cleanup_pid}" 2>/dev/null || true
         wait "${shadow_cleanup_pid}" 2>/dev/null || true
     fi
+    if [[ -n "${tooltip_cleanup_pid}" ]]; then
+        kill "${tooltip_cleanup_pid}" 2>/dev/null || true
+        wait "${tooltip_cleanup_pid}" 2>/dev/null || true
+    fi
     restore_hidden_windows
 }
 
@@ -325,6 +351,12 @@ if [[ "${WECOM_CLEANUP_SHADOW:-1}" != '0' && \
         shadow_cleanup_available=0
         log 'shadow-cleanup disabled: missing packaged probe and compiler'
     fi
+fi
+if [[ "${WECOM_CLEANUP_STUCK_TOOLTIP:-1}" != '0' && \
+      -x "${SCRIPT_DIR}/cleanup-wecom-stuck-tooltip.sh" ]] && \
+   command -v timeout >/dev/null 2>&1 && \
+   { command -v qdbus6 >/dev/null 2>&1 || command -v qdbus >/dev/null 2>&1; }; then
+    tooltip_cleanup_available=1
 fi
 
 scan_windows

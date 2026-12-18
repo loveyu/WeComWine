@@ -92,6 +92,35 @@ done
 PATH="${narrow_bin}" XDG_CONFIG_HOME="${TEST_ROOT}/kwin-clean" \
     bash "${PROJECT_DIR}/scripts/remove-stale-kwin-rule.sh"
 
+# KWin 焦点规则管理脚本应幂等安装（仅写 fsplevel，不写边框规则）并可完整移除。
+if command -v kreadconfig6 >/dev/null 2>&1 && command -v kwriteconfig6 >/dev/null 2>&1; then
+    kwin_focus_dir="${TEST_ROOT}/kwin-focus"
+    mkdir -p "${kwin_focus_dir}"
+    XDG_CONFIG_HOME="${kwin_focus_dir}" \
+    XDG_STATE_HOME="${TEST_ROOT}/kwin-state" \
+    WECOM_SKIP_KWIN_RECONFIGURE=1 \
+        bash "${PROJECT_DIR}/scripts/manage-wecom-kwin-focus-rule.sh" --install >/dev/null
+    grep -Fq '[wecom-wine-allow-focus]' "${kwin_focus_dir}/kwinrulesrc"
+    grep -Fq 'fsplevel=0' "${kwin_focus_dir}/kwinrulesrc"
+    if grep -Fq 'noborder' "${kwin_focus_dir}/kwinrulesrc"; then
+        printf 'KWin 焦点规则绝不应写入边框属性\n' >&2
+        exit 1
+    fi
+    # 重复执行应保持幂等无报错
+    XDG_CONFIG_HOME="${kwin_focus_dir}" \
+    XDG_STATE_HOME="${TEST_ROOT}/kwin-state" \
+    WECOM_SKIP_KWIN_RECONFIGURE=1 \
+        bash "${PROJECT_DIR}/scripts/manage-wecom-kwin-focus-rule.sh" --install >/dev/null
+    XDG_CONFIG_HOME="${kwin_focus_dir}" \
+    XDG_STATE_HOME="${TEST_ROOT}/kwin-state" \
+    WECOM_SKIP_KWIN_RECONFIGURE=1 \
+        bash "${PROJECT_DIR}/scripts/manage-wecom-kwin-focus-rule.sh" --remove >/dev/null
+    if grep -Fq 'wecom-wine-allow-focus' "${kwin_focus_dir}/kwinrulesrc"; then
+        printf '卸载后不应残留 KWin 焦点规则\n' >&2
+        exit 1
+    fi
+fi
+
 # CEF 补丁脚本应安全跳过 0 字节文件，并对合法布局完成原子补丁与快速路径复用。
 cef_root="${TEST_ROOT}/cef-wxwork"
 cef_status="${TEST_ROOT}/cef.status"

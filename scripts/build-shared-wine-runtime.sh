@@ -80,6 +80,8 @@ for arch in x86_64 i386; do
             "${FILES}/${directory}/${arch}-windows/riched20.dll"
         install -m 0644 "${portal_build}/${build_arch}/dlls/ole32/${arch}-windows/ole32.dll" \
             "${FILES}/${directory}/${arch}-windows/ole32.dll"
+        install -m 0755 "${portal_build}/${build_arch}/programs/explorer/${arch}-windows/explorer.exe" \
+            "${FILES}/${directory}/${arch}-windows/explorer.exe"
     done
 done
 install -m 0755 "${portal_build}/build64/dlls/comdlg32/comdlg32.so" \

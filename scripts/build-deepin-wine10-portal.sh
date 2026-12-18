@@ -44,6 +44,7 @@ patch_files=(
     "${PROJECT_DIR}/patches/wine-portal/0014-comdlg32-notify-portal-selection-before-file-ok.patch"
     "${PROJECT_DIR}/patches/wine-portal/0015-comdlg32-trace-file-dialog-event-callbacks.patch"
     "${PROJECT_DIR}/patches/wine-portal/0016-comdlg32-expose-portal-results-through-folder-view.patch"
+    "${PROJECT_DIR}/patches/wine-portal/0017-explorer-route-select-through-host-file-manager.patch"
     "${PROJECT_DIR}/patches/wine10-portal/0001-comdlg32-export-portal-unix-calls-for-wow64.patch"
 )
 
@@ -183,7 +184,7 @@ patch_signature="$(
         sha256sum "${patch_files[@]}"
     } | sha256sum | awk '{print $1}'
 )"
-build_signature="${patch_signature}:new-wow64-ole-dib-v12"
+build_signature="${patch_signature}:new-wow64-ole-dib-explorer-v13"
 if [[ ! -f "${SOURCE_DIR}/.portal-patched" ]] || \
    [[ "$(<"${SOURCE_DIR}/.portal-patched")" != "${patch_signature}" ]]; then
     preserve_path "${SOURCE_DIR}"
@@ -212,6 +213,8 @@ output_paths=(
     "build32/dlls/riched20/i386-windows/riched20.dll"
     "build64/dlls/ole32/x86_64-windows/ole32.dll"
     "build32/dlls/ole32/i386-windows/ole32.dll"
+    "build64/programs/explorer/x86_64-windows/explorer.exe"
+    "build32/programs/explorer/i386-windows/explorer.exe"
 )
 if [[ -f "${BUILD_ROOT}/.complete" ]] && \
    [[ "$(<"${BUILD_ROOT}/.complete")" == "${build_signature}" ]] && \
@@ -264,7 +267,8 @@ flatpak build \
         make -j"${BUILD_JOBS}" dlls/comdlg32/all \
             dlls/shell32/x86_64-windows/shell32.dll \
             dlls/riched20/all \
-            dlls/ole32/x86_64-windows/ole32.dll
+            dlls/ole32/x86_64-windows/ole32.dll \
+            programs/explorer/x86_64-windows/explorer.exe
     '
 
 write_status "${STATUS_FILE}" build-wine32 "jobs=${BUILD_JOBS}"
@@ -294,11 +298,12 @@ flatpak build \
         make -j"${BUILD_JOBS}" dlls/comdlg32/i386-windows/comdlg32.dll \
             dlls/shell32/i386-windows/shell32.dll \
             dlls/riched20/i386-windows/riched20.dll \
-            dlls/ole32/i386-windows/ole32.dll
+            dlls/ole32/i386-windows/ole32.dll \
+            programs/explorer/i386-windows/explorer.exe
     '
 
 write_status "${STATUS_FILE}" verify-output \
-    "comdlg32/shell32/riched20/ole32 32/64-bit PE + 64-bit Unix"
+    "comdlg32/shell32/riched20/ole32/explorer 32/64-bit PE + 64-bit Unix"
 verify_output_type \
     "${BUILD64_DIR}/dlls/comdlg32/x86_64-windows/comdlg32.dll" \
     'PE32[+] executable.*x86-64'
@@ -325,6 +330,12 @@ verify_output_type \
     'PE32[+] executable.*x86-64'
 verify_output_type \
     "${BUILD32_DIR}/dlls/ole32/i386-windows/ole32.dll" \
+    'PE32 executable.*Intel (i386|80386)'
+verify_output_type \
+    "${BUILD64_DIR}/programs/explorer/x86_64-windows/explorer.exe" \
+    'PE32[+] executable.*x86-64'
+verify_output_type \
+    "${BUILD32_DIR}/programs/explorer/i386-windows/explorer.exe" \
     'PE32 executable.*Intel (i386|80386)'
 nm -D "${BUILD64_DIR}/dlls/comdlg32/comdlg32.so" | \
     grep -Eq ' [BD] __wine_unix_call_wow64_funcs$'

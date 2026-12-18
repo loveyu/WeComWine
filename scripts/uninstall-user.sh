@@ -19,4 +19,7 @@ if [[ "${WECOM_UNINSTALL_FROM_SERVICE:-0}" == '1' ]]; then
         exec "${SCRIPT_DIR}/manage-wecom-host-integration.sh"
     fi
 fi
+if [[ -x "${SCRIPT_DIR}/manage-wecom-kwin-focus-rule.sh" ]]; then
+    "${SCRIPT_DIR}/manage-wecom-kwin-focus-rule.sh" --remove || true
+fi
 exec python3 "${SCRIPT_DIR}/host-integration-files.py" remove

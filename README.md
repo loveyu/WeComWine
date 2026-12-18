@@ -65,8 +65,10 @@ Times New Roman、符号和 emoji 等常见字体，并补充 Noto CJK 与 DejaV
 - 每次启动读取 KDE/X11 的 `Xft.dpi` 并设置 Wine `LogPixels`，跟随系统缩放。
 - 企业微信自绘阴影由应用管理，已移除宿主阴影抑制脚本和定时服务，避免外部
   窗口属性写入和隐藏操作干扰重绘。
-- 不安装企业微信专用 KWin 窗口规则，边框和窗口层级完全交由企业微信与 KWin
-  正常协商，避免强制边框残留导致窗口持续位于最顶层。
+- 不安装企业微信专用 KWin 强制系统边框规则，边框交由企业微信与 KWin 正常协商，
+  避免强制边框残留导致窗口持续位于最顶层；宿主集成会配置仅放宽焦点防抢占的
+  `wecom-wine-allow-focus` 规则（`fsplevel=0`），避免聊天图片预览等弹窗打开在
+  最大化主窗口后方，卸载企业微信时自动移除。
 - 安装或原地升级时自动备份并清理旧版本遗留的
   `wecom-wine-system-frame` KWin 规则，不修改用户的其他窗口规则。
 - 最大化时仅在企业微信主窗口位于前台才映射其自绘顶栏。该顶栏是绕过 KWin
@@ -283,9 +285,9 @@ OpenURI Portal 使用宿主系统默认应用打开。关联同时写入该专�
 可执行文件和脚本类型不会注册到
 该关联。
 
-独立 Wine 11 Portal runner 处理 `explorer.exe /select` 时，其 Explorer
-定制分支会把前缀内的 `C:` 路径映射到宿主可见的 Flatpak 数据目录，并将 `Z:`
-路径中的 Document Portal 授权 ID 反查为原始宿主文件，再交给
+Deepin 单包与独立 Wine 11 Portal runner 均携带 `explorer.exe /select` 宿主路由补丁：
+处理 `explorer.exe /select` 时，定制分支会把前缀内的 `C:` 路径映射到宿主可见的 Flatpak
+数据目录，并将 `Z:` 路径中的 Document Portal 授权 ID 反查为原始宿主文件，再交给
 `org.freedesktop.FileManager1.ShowItems`；由当前桌面的默认文件管理器打开目录并
 选中附件，因此可以浏览原目录中的其他文件，并不依赖 Dolphin。无法取得门户
 元数据或 FileManager1 服务时，使用 `xdg-open` 回退。
@@ -409,22 +411,13 @@ RichEdit 调用路径或企业微信自身的布局递归。此前两次转储�
 
 **主屏右上角出现无法隐藏的“关闭”白框，挡住其他窗口的点击。**
 企业微信 tooltip 未随指针离开而隐藏并残留（触发路径疑似为指针经屏幕边缘
-离开主屏）。窗口表现为 `wxwork.exe` 名下无标题、约 27×18 逻辑像素的小窗，
-可在 KWin 窗口列表中看到，但不在 XWayland `xwininfo` 树内。完整退出并重启
-企业微信即可清除；需要保留登录态时可用 KWin 脚本精准关闭，企业微信会延迟
-数秒处理，不要重复执行：
+离开主屏）。窗口表现为 `com.qq.weixin.work.deepin` / `wxwork.exe` 名下无标题、
+约 27×18 逻辑像素的非普通小窗，可在 KWin 窗口列表中看到。`wecom-flatpak-poc-window-integration.service`
+会在切走企业微信主窗口时自动调用 `scripts/cleanup-wecom-stuck-tooltip.sh` 清理
+（可通过 `WECOM_CLEANUP_STUCK_TOOLTIP=0` 关闭），也可手动执行一键清理：
 
 ```bash
-cat > /tmp/close-stuck-wecom-tooltip.js <<'EOF'
-for (const w of workspace.windowList())
-    if (w.resourceClass === "com.qq.weixin.work.deepin" && !w.caption &&
-        w.frameGeometry.width > 1 && w.frameGeometry.width < 60 &&
-        w.frameGeometry.height < 60)
-        w.close();
-EOF
-SID=$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript \
-  /tmp/close-stuck-wecom-tooltip.js wecomTooltipFix)
-qdbus6 org.kde.KWin /Scripting/Script$SID org.kde.kwin.Script.run
+~/.local/share/wecom-wine-flatpak/scripts/cleanup-wecom-stuck-tooltip.sh
 ```
 
 **最大化企业微信切到后台后，右上角自绘按钮仍挡住前台应用点击。**
