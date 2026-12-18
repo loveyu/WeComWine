@@ -28,6 +28,12 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="20261218.2-5.0.7.6005deepin11" date="2026-12-18">
+      <description>
+        <p>Harden Wine 10 riched20/comdlg32 portal patches (correct DIB twips scaling, ownership, D-Bus signal ordering, and COM vtable stubs), deduplicate CopyQ transparent PNG clipboard entries, switch host helpers to event-driven execution, and make runtime/build scripts atomic and leak-free.</p>
+        <p xml:lang="zh-CN">加固 Wine 10 riched20/comdlg32 补丁（修复 DIB 缩放与句柄所有权、D-Bus 信号竞态与 COM 虚表空槽），消除 CopyQ 透明 PNG 重复记录，宿主机守护进程改为事件驱动，并完善启动、迁移、宿主打开与构建发布脚本的原子性和临时目录清理。</p>
+      </description>
+    </release>
     <release version="20261218.1-5.0.7.6005deepin11" date="2026-12-18">
       <description>
         <p>Replace the xclip polling bridge with an event-driven non-INCR X11 image clipboard host so large screenshots paste reliably in Deepin Wine 10 while keeping original Wayland image formats.</p>

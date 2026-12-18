@@ -33,7 +33,17 @@ install -m 0644 "${PROJECT_DIR}/flatpak/${APP_ID}.metainfo.xml" \
 python3 "${SCRIPT_DIR}/generate-appstream-catalog.py" \
     "${PROJECT_DIR}/flatpak/${APP_ID}.metainfo.xml" \
     "${APP_DIR}/files/share/app-info/xmls/${APP_ID}.xml.gz"
+install -m 0755 "${SCRIPT_DIR}/deepin-wine-wrapper.sh" "${APP_DIR}/files/bin/deepin-wine"
 install -m 0755 "${SCRIPT_DIR}/run-deepin-package.sh" "${APP_DIR}/files/bin/wecom-deepin"
+install -m 0755 "${SCRIPT_DIR}/wecom-host-open.sh" "${APP_DIR}/files/bin/wecom-host-open"
+install -m 0644 "${SCRIPT_DIR}/wecom-proxy-environment.sh" "${APP_DIR}/files/bin/wecom-proxy-environment.sh"
+install -m 0755 "${SCRIPT_DIR}/initialize-deepin-prefix.sh" "${APP_DIR}/files/share/wecom-deepin/initialize-prefix.sh"
+install -m 0755 "${SCRIPT_DIR}/migrate-deepin-prefix-to-wine11.sh" "${APP_DIR}/files/share/wecom-deepin/migrate-prefix-to-wine11.sh"
+install -m 0755 "${SCRIPT_DIR}/migrate-deepin-prefix-to-wine10.sh" "${APP_DIR}/files/share/wecom-deepin/migrate-prefix-to-wine10.sh"
+install -m 0755 "${SCRIPT_DIR}/configure-emoji-font.sh" "${APP_DIR}/files/share/wecom-deepin/configure-emoji-font.sh"
+install -m 0755 "${SCRIPT_DIR}/configure-host-file-open.sh" "${APP_DIR}/files/share/wecom-deepin/configure-host-file-open.sh"
+install -m 0755 "${SCRIPT_DIR}/patch-wecom-cef.sh" "${APP_DIR}/files/share/wecom-deepin/patch-wecom-cef.sh"
+install -m 0755 "${SCRIPT_DIR}/prepare-deepin-runtime.sh" "${APP_DIR}/files/share/wecom-deepin/prepare-runtime.sh"
 "${SCRIPT_DIR}/bundle-host-integration.sh" "${APP_DIR}"
 "${SCRIPT_DIR}/use-shared-wine-runtime.sh" "${APP_DIR}"
 flatpak build-finish --talk-name=org.freedesktop.Flatpak "${APP_DIR}"

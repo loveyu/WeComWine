@@ -6,6 +6,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 PROJECT_DIR="$(cd -- "${SCRIPT_DIR}/.." && pwd -P)"
 APP_DIR="${1:?用法：bundle-host-integration.sh APPDIR}"
 PAYLOAD="${APP_DIR}/files/share/wecom-host-integration"
+rm -rf -- "${PAYLOAD}"
 install -d "${PAYLOAD}" "${PAYLOAD}/bin"
 for directory in desktop flatpak icons patches scripts systemd tests; do
     cp -a "${PROJECT_DIR}/${directory}" "${PAYLOAD}/"
