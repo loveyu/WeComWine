@@ -112,7 +112,7 @@ write_status() {
 load_desktop_environment() {
     local variable value
 
-    for variable in DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS; do
+    for variable in DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS; do
         [[ -n "${!variable:-}" ]] && continue
         value="$(systemctl --user show-environment 2>/dev/null | \
             sed -n "s/^${variable}=//p" | head -n 1 || true)"

@@ -28,6 +28,12 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="20261218.1-5.0.7.6005deepin11" date="2026-12-18">
+      <description>
+        <p>Replace the xclip polling bridge with an event-driven non-INCR X11 image clipboard host so large screenshots paste reliably in Deepin Wine 10 while keeping original Wayland image formats.</p>
+        <p xml:lang="zh-CN">将图片剪贴板桥接改为事件驱动的无 INCR X11 选区托管，修复 Deepin Wine 10 中常规及大尺寸截图粘贴失败、xclip 卡死与高 CPU 问题，并保留 Wayland 原图格式。</p>
+      </description>
+    </release>
     <release version="20261207.1-5.0.7.6005deepin11" date="2026-12-07">
       <description>
         <p>Keep Deepin bootstrap on the matching Wine 10 runtime and preserve client updates. Synchronize the clipboard startup fix with the packaged host integration.</p>

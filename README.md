@@ -109,8 +109,8 @@ Portal 文件入口、外部浏览器和内置 CEF 网页已完成当前 Wine 11
 Flatpak 安装事务本身不执行宿主脚本，因此这一步发生在首次启动时。
 
 宿主仍需提供 `python3`、X11 `libX11` 和 `xprop`/`xwininfo`/`xdotool`，工作区
-修正另需 `wmctrl`，图标规范化另需 ImageMagick `magick`，图片剪贴板另需
-`copyq`/`magick`/`xclip`；缺少某项时对应功能记录日志并跳过，不自动用 sudo
+修正另需 `wmctrl`，图标规范化另需 ImageMagick `magick`，图片剪贴板桥接另需
+`magick` 与 `wl-paste`（Wayland，无 `wl-paste` 时回退 `copyq`）；缺少某项时对应功能记录日志并跳过，不自动用 sudo
 安装系统软件。阴影查询的 Win32 程序已在包内编译，目标机器不需要 MinGW。
 
 源码部署仍可使用：
@@ -333,10 +333,13 @@ Flatpak 名称或企业微信窗口。
 已有的 `python3`、ImageMagick `magick` 和 X11 `libX11`，缺失时自动降级，不
 阻止企业微信启动。
 
-默认启用图片剪贴板桥接，仅读取 CopyQ 当前剪贴板的 `image/png`，转换用的
-临时文件权限为当前用户私有并在每轮后删除。宿主缺少 `copyq`、`magick`
-或 `xclip` 时自动降级，不阻止企业微信启动。设置
-`WECOM_IMAGE_CLIPBOARD_BRIDGE=0` 可显式关闭。
+默认启用图片剪贴板桥接：在 Wayland 会话下通过 `wl-paste --watch` 事件驱动监听
+常见图片格式（`image/png`、`image/webp`、`image/jpeg`、`image/tiff`、`image/bmp`），
+无 `wl-paste` 时自动回退 `copyq`；桥接进程通过 `libX11` 直接托管 X11 `CLIPBOARD`
+选区，以 `PropModeAppend` 方式交付标准 `image/bmp`（避开 `xclip` 与 XWayland 的
+`INCR` 分块在 Deepin Wine 10 中超时卡死的问题），同时保留原图格式供 Wayland
+应用继续使用。宿主缺少 `python3`、`magick` 或 `wl-paste`/`copyq` 时自动降级，不
+阻止企业微信启动。设置 `WECOM_IMAGE_CLIPBOARD_BRIDGE=0` 可显式关闭。
 
 缩放检测优先使用 `Xft.dpi / 96`，其次使用 KScreen 输出倍率，无法读取时回退
 到 100%。可用 `WECOM_SCALE_FACTOR=1.5` 显式覆盖；允许范围为 0.5～4。
