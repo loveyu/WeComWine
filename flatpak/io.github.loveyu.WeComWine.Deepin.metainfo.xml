@@ -28,6 +28,12 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="20261218.5-5.0.7.6005deepin11" date="2026-12-18">
+      <description>
+        <p>Bridge images copied inside WeCom to host Wayland/X11 clipboard by resolving sandbox cache URIs to host drive_c files and republishing lossless image/png alongside non-INCR image/bmp.</p>
+        <p xml:lang="zh-CN">新增企业微信复制图片反向桥接，将沙箱缓存图片 URI 映射为宿主机原图并重新发布无损 image/png 与非 INCR image/bmp，解决企业微信内复制图片无法粘贴到宿主机应用与 CopyQ 的问题。</p>
+      </description>
+    </release>
     <release version="20261218.4-5.0.7.6005deepin11" date="2026-12-18">
       <description>
         <p>Unmap stuck override-redirect WeCom tooltip windows via X11 instead of KWin closeWindow, and reset clipboard bridge status to watching even after XWayland SelectionClear.</p>

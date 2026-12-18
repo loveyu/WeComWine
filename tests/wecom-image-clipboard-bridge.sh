@@ -9,6 +9,7 @@ trap 'rm -rf -- "${test_root}"' EXIT
 
 python3 -B - "${PROJECT_DIR}/scripts/bridge-wecom-image-clipboard.py" "${test_root}" <<'PY'
 import importlib.util
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -180,7 +181,78 @@ source.data = {"text/plain;charset=utf-8": b"after-selection-clear"}
 bridge.sync_once()
 assert "stage=watching" in status_file.read_text(encoding="utf-8")
 
-# 8. 流式读取超限时立即中止子进程并返回非零退出码与空字节，不无界吃内存
+# 8. 企业微信沙箱图片 URI 映射与安全边界校验
+fake_home = test_root / "fake-home"
+drive_c = fake_home / ".var/app/io.github.loveyu.WeComWine.Deepin/data/wine-wecom-deepin/drive_c"
+host_docs = fake_home / "Documents"
+img_dir = host_docs / "WXWork/Cache/Image/2026-12"
+img_dir.mkdir(parents=True)
+(drive_c / "users/u").mkdir(parents=True)
+# 模拟 Wine 真实的 Documents -> ~/Documents 符号链接
+(drive_c / "users/u/Documents").symlink_to(host_docs)
+cached_png = img_dir / "pic (1).png"
+cached_png.write_bytes(make_rgba_png(14, 9))
+cached_bak = img_dir / "backup.bak"
+cached_bak.write_bytes(b"not-an-image")
+outside_png = test_root / "outside.png"
+outside_png.write_bytes(make_rgba_png(4, 4))
+escape_link = img_dir / "escape.png"
+escape_link.symlink_to(outside_png)
+
+uri_ok = b"file:///var/data/wine-wecom-deepin/dosdevices/c:/users/u/Documents/WXWork/Cache/Image/2026-12/pic%20(1).png\r\n"
+resolved_ok = mod.resolve_wecom_sandbox_image_uri(uri_ok, home_dir=str(fake_home))
+assert resolved_ok == (cached_png.resolve(), "image/png")
+
+uri_traversal = b"file:///var/data/wine-wecom-deepin/dosdevices/c:/../../../../../../../etc/passwd\n"
+assert mod.resolve_wecom_sandbox_image_uri(uri_traversal, home_dir=str(fake_home)) is None
+
+uri_symlink = b"file:///var/data/wine-wecom-deepin/dosdevices/c:/users/u/Documents/WXWork/Cache/Image/2026-12/escape.png\n"
+assert mod.resolve_wecom_sandbox_image_uri(uri_symlink, home_dir=str(fake_home)) is None
+
+uri_non_img = b"file:///var/data/wine-wecom-deepin/dosdevices/c:/users/u/Documents/WXWork/Cache/Image/2026-12/backup.bak\n"
+assert mod.resolve_wecom_sandbox_image_uri(uri_non_img, home_dir=str(fake_home)) is None
+
+assert mod.resolve_wecom_sandbox_image_uri(uri_ok + uri_ok, home_dir=str(fake_home)) is None
+
+# 8b. 企业微信复制图片（recent_wine=True + 沙箱 URI + 占位 text/plain + 残缺 image/bmp）反向桥接
+if magick:
+    old_home = os.environ.get("HOME")
+    os.environ["HOME"] = str(fake_home)
+    try:
+        before_count = len(host.published)
+        host.owns = False
+        host.recent_wine = True
+        source.types = ["text/plain;charset=utf-8", "text/uri-list", "image/bmp"]
+        source.data = {
+            "text/plain;charset=utf-8": b"[??]",
+            "text/uri-list": uri_ok,
+            "image/bmp": b"",
+        }
+        bridge.sync_once()
+        assert len(host.published) == before_count + 1
+        _tok_rev, targets_rev = host.published[-1]
+        assert targets_rev["image/png"] == cached_png.read_bytes()
+        assert mod.parse_bmp_dimensions(targets_rev["image/bmp"]) == (14, 9)
+        keys_rev = list(targets_rev.keys())
+        assert keys_rev.index("image/png") < keys_rev.index("image/bmp")
+        status_text = status_file.read_text(encoding="utf-8")
+        assert "stage=bridged" in status_text and "source=wecom-file:image/png" in status_text
+
+        # 企业微信随后复制纯文本时，recent_wine=True 且无图片 URI，不抢占并刷回 watching
+        host.owns = False
+        host.recent_wine = True
+        source.types = ["text/plain;charset=utf-8"]
+        source.data = {"text/plain;charset=utf-8": b"chat-text"}
+        bridge.sync_once()
+        assert len(host.published) == before_count + 1
+        assert "stage=watching" in status_file.read_text(encoding="utf-8")
+    finally:
+        if old_home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = old_home
+
+# 9. 流式读取超限时立即中止子进程并返回非零退出码与空字节，不无界吃内存
 rc_over, data_over = mod._read_bounded_stdout(
     [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'A' * 65536)"],
     max_bytes=1024,

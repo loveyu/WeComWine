@@ -27,11 +27,13 @@ import secrets
 import select
 import shutil
 import signal
+import stat
 import struct
 import subprocess
 import sys
 import threading
 import time
+from urllib.parse import unquote, urlsplit
 
 
 MARKER_MIME = "application/x-wecom-clipboard-bridge"
@@ -51,11 +53,32 @@ MAGICK_FORMAT_MAP = {
     "image/webp": "webp",
     "image/jpeg": "jpeg",
     "image/jpg": "jpeg",
+    "image/gif": "gif",
     "image/tiff": "tiff",
     "image/bmp": "bmp",
     "image/x-bmp": "bmp",
     "image/x-MS-bmp": "bmp",
 }
+IMAGE_EXT_MIME_MAP = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".bmp": "image/bmp",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".tif": "image/tiff",
+    ".tiff": "image/tiff",
+}
+WECOM_SANDBOX_PREFIX_MAP = (
+    (
+        "/var/data/wine-wecom-deepin/",
+        ".var/app/io.github.loveyu.WeComWine.Deepin/data/wine-wecom-deepin/drive_c",
+    ),
+    (
+        "/var/data/wine-wecom/",
+        ".var/app/io.github.loveyu.WeComWine/data/wine-wecom/drive_c",
+    ),
+)
 PLAIN_TEXT_MIMES = frozenset((
     "text/plain",
     "text/plain;charset=utf-8",
@@ -370,6 +393,88 @@ def _read_bounded_stdout(
     if overflowed or timed_out:
         return -1, b""
     return proc.returncode if proc.returncode is not None else -1, b"".join(chunks)
+
+
+def resolve_wecom_sandbox_image_uri(
+    uri_list_bytes: bytes,
+    home_dir: str | None = None,
+) -> tuple[Path, str] | None:
+    """将企业微信沙箱内的单张图片 file:// URI 映射并校验为宿主机 drive_c 中的真实图片文件。"""
+    lines = [
+        line.strip()
+        for line in uri_list_bytes.decode("utf-8", errors="ignore").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    if len(lines) != 1:
+        return None
+    parsed = urlsplit(lines[0])
+    if parsed.scheme.lower() != "file" or parsed.netloc not in ("", "localhost"):
+        return None
+    sandbox_path = unquote(parsed.path)
+    base_home = Path(home_dir) if home_dir is not None else Path.home()
+
+    for sandbox_root, host_drive_c_rel in WECOM_SANDBOX_PREFIX_MAP:
+        if not sandbox_path.startswith(sandbox_root):
+            continue
+        sub = sandbox_path[len(sandbox_root):]
+        if sub.startswith("drive_c/"):
+            rel = sub[len("drive_c/"):]
+        elif len(sub) >= 14 and sub[:14].lower() == "dosdevices/c:/":
+            rel = sub[14:]
+        else:
+            return None
+        if not rel or rel.startswith("/") or ".." in rel.split("/"):
+            return None
+        resolved_home = base_home.resolve()
+        host_root = (resolved_home / host_drive_c_rel).resolve()
+        candidate = (host_root / rel).resolve()
+        # 禁止 URI 使用 .. 穿越，且符号链接解析后的最终路径必须位于 drive_c 或当前用户 HOME 内
+        # （Wine 会将 drive_c/users/<user>/Documents 等目录符号链接到宿主机 ~/Documents）。
+        if not (candidate.is_relative_to(host_root) or candidate.is_relative_to(resolved_home)):
+            return None
+        mime = IMAGE_EXT_MIME_MAP.get(candidate.suffix.lower())
+        if mime is None:
+            return None
+        try:
+            st = candidate.stat()
+        except OSError:
+            return None
+        if not stat.S_ISREG(st.st_mode) or st.st_size <= 0 or st.st_size > MAX_SOURCE_BYTES:
+            return None
+        return candidate, mime
+    return None
+
+
+def convert_to_png(raw_bytes: bytes, source_mime: str, magick: str) -> bytes | None:
+    if not raw_bytes or len(raw_bytes) > MAX_SOURCE_BYTES:
+        return None
+    if source_mime == "image/png" and raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return raw_bytes
+    fmt = MAGICK_FORMAT_MAP.get(source_mime)
+    if fmt is None:
+        return None
+    rc, output = _read_bounded_stdout(
+        [
+            magick,
+            "-limit",
+            "area",
+            "64MiB",
+            "-limit",
+            "memory",
+            "128MiB",
+            "-limit",
+            "map",
+            "128MiB",
+            f"{fmt}:-[0]",
+            "png:-",
+        ],
+        max_bytes=MAX_SOURCE_BYTES,
+        timeout=10.0,
+        input_bytes=raw_bytes,
+    )
+    if rc != 0 or not output or len(output) > MAX_SOURCE_BYTES or not output.startswith(b"\x89PNG\r\n\x1a\n"):
+        return None
+    return output
 
 
 def convert_to_bmp3(raw_bytes: bytes, source_mime: str, magick: str) -> tuple[bytes, int, int] | None:
@@ -918,11 +1023,66 @@ class ImageClipboardBridge:
             self._status_is_bridged = False
             write_status(self.status_file, "watching", f"source={self.source.mode},mode=x11-no-incr")
 
+    def _try_bridge_wecom_copied_image(self, types: list[str], owns: bool) -> bool:
+        """企业微信复制图片时 Wine 暴露的 image/bmp 读取返回空且 URI 指向沙箱内路径，改为读取宿主机原图重新发布。"""
+        if "text/uri-list" not in types or not (set(types) & BMP_MIMES):
+            return False
+        # text/uri-list 载荷极小，正常读取仅数毫秒；企业微信连续两次声明选区时，较短超时可避免被旧选区拖住 2 秒。
+        uri_bytes = self.source.read_mime("text/uri-list", timeout=0.4)
+        if not uri_bytes:
+            return False
+        resolved = resolve_wecom_sandbox_image_uri(uri_bytes)
+        if resolved is None:
+            return False
+        host_path, source_mime = resolved
+        try:
+            raw_bytes = host_path.read_bytes()
+        except OSError:
+            return False
+        if not raw_bytes or len(raw_bytes) > MAX_SOURCE_BYTES:
+            return False
+
+        converted = convert_to_bmp3(raw_bytes, source_mime, self.magick)
+        if converted is None:
+            write_status(self.status_file, "failed", f"wecom-convert-bmp={source_mime}")
+            return True
+        bmp_bytes, width, height = converted
+        png_bytes = convert_to_png(raw_bytes, source_mime, self.magick)
+        if png_bytes is None:
+            write_status(self.status_file, "failed", f"wecom-convert-png={source_mime}")
+            return True
+
+        bmp_sha256 = hashlib.sha256(bmp_bytes).hexdigest()
+        if owns and bmp_sha256 == self._last_bmp_sha256:
+            return True
+
+        token = secrets.token_hex(16)
+        # 优先提供无损 image/png 供宿主机/Wayland 应用和 CopyQ 使用，同时附带非 INCR 的 image/bmp 供企业微信回粘。
+        mime_map: dict[str, bytes] = {
+            "image/png": png_bytes,
+            "image/bmp": bmp_bytes,
+            MARKER_MIME: token.encode("ascii"),
+        }
+        if self.host.publish(token, mime_map):
+            self._last_bmp_sha256 = bmp_sha256
+            self._status_is_bridged = True
+            dimensions = f"{width}x{height}"
+            write_status(
+                self.status_file,
+                "bridged",
+                f"source=wecom-file:{source_mime},format=image/png+image/bmp,size={dimensions},bytes={len(png_bytes)}",
+            )
+            print(
+                f"{iso_now()} image clipboard bridged from WeCom file source={source_mime} "
+                f"size={dimensions} png_bytes={len(png_bytes)} bmp_bytes={len(bmp_bytes)}",
+                flush=True,
+            )
+        else:
+            write_status(self.status_file, "failed", "x11-selection-owner")
+        return True
+
     def sync_once(self) -> None:
         owns, current_token, recent_wine = self.host.query_state()
-        if recent_wine:
-            # Wine/企业微信刚在 X11 侧写入剪贴板，本次 Wayland 通知为其回声，保留原样。
-            return
         if self.source.mode == "copyq" and owns and not os.environ.get("WAYLAND_DISPLAY"):
             # 纯 X11 会话下任何外部剪贴板变更都会先发 SelectionClear，仍持有选区时无需轮询 copyq。
             return
@@ -942,7 +1102,18 @@ class ImageClipboardBridge:
             if marker_val == current_token:
                 return
 
+        if self._try_bridge_wecom_copied_image(types, owns):
+            return
+
+        if recent_wine:
+            # Wine/企业微信刚在 X11 侧写入非图片剪贴板（如文本、普通文件或内部对象），保留原样。
+            if not owns:
+                self._mark_watching()
+            return
+
         if is_wine_mime_set(types):
+            if not owns:
+                self._mark_watching()
             return
 
         image_mime = select_image_mime(types)
