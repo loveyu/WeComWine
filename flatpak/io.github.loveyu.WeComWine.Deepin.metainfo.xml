@@ -28,6 +28,12 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="20261218.4-5.0.7.6005deepin11" date="2026-12-18">
+      <description>
+        <p>Unmap stuck override-redirect WeCom tooltip windows via X11 instead of KWin closeWindow, and reset clipboard bridge status to watching even after XWayland SelectionClear.</p>
+        <p xml:lang="zh-CN">改用 X11 windowunmap 精准隐藏企业微信残留的 override-redirect 极小 tooltip 白框，并修复 XWayland 先触发 SelectionClear 后剪贴板桥接状态未刷回 watching 的问题。</p>
+      </description>
+    </release>
     <release version="20261218.3-5.0.7.6005deepin11" date="2026-12-18">
       <description>
         <p>Route explorer.exe /select in Deepin Wine 10 through the host file manager, automate the KWin focus-stealing rule for image preview dialogs, clean up stuck WeCom tooltip windows on focus leave, and keep clipboard bridge status synced when switching back to text.</p>

@@ -169,6 +169,17 @@ if magick:
     keys3 = list(targets3.keys())
     assert keys3.index("image/png") < keys3.index("image/bmp")
 
+# 7b. XWayland 先发出 SelectionClear（owns 已为 False）后切回纯文本，状态仍应刷回 watching
+source.types = ["image/bmp"]
+source.data = {"image/bmp": bmp1}
+bridge.sync_once()
+assert "stage=bridged" in status_file.read_text(encoding="utf-8")
+host.owns = False
+source.types = ["text/plain;charset=utf-8"]
+source.data = {"text/plain;charset=utf-8": b"after-selection-clear"}
+bridge.sync_once()
+assert "stage=watching" in status_file.read_text(encoding="utf-8")
+
 # 8. 流式读取超限时立即中止子进程并返回非零退出码与空字节，不无界吃内存
 rc_over, data_over = mod._read_bounded_stdout(
     [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'A' * 65536)"],

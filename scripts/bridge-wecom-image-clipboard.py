@@ -896,6 +896,7 @@ class ImageClipboardBridge:
         self.stop_event = threading.Event()
         self._watch_proc: subprocess.Popen[str] | None = None
         self._last_bmp_sha256 = ""
+        self._status_is_bridged = False
 
     def stop(self) -> None:
         self.stop_event.set()
@@ -911,6 +912,11 @@ class ImageClipboardBridge:
                     proc.wait(timeout=1)
                 except subprocess.TimeoutExpired:
                     pass
+
+    def _mark_watching(self) -> None:
+        if self._status_is_bridged:
+            self._status_is_bridged = False
+            write_status(self.status_file, "watching", f"source={self.source.mode},mode=x11-no-incr")
 
     def sync_once(self) -> None:
         owns, current_token, recent_wine = self.host.query_state()
@@ -928,7 +934,7 @@ class ImageClipboardBridge:
             if owns:
                 self.host.release()
                 self._last_bmp_sha256 = ""
-                write_status(self.status_file, "watching", f"source={self.source.mode},mode=x11-no-incr")
+            self._mark_watching()
             return
 
         if MARKER_MIME in types and owns and current_token:
@@ -944,7 +950,7 @@ class ImageClipboardBridge:
             if owns:
                 self.host.release()
                 self._last_bmp_sha256 = ""
-                write_status(self.status_file, "watching", f"source={self.source.mode},mode=x11-no-incr")
+            self._mark_watching()
             return
 
         text_mime = find_plain_text_mime(types)
@@ -954,7 +960,7 @@ class ImageClipboardBridge:
                 if owns:
                     self.host.release()
                     self._last_bmp_sha256 = ""
-                    write_status(self.status_file, "watching", f"source={self.source.mode},mode=x11-no-incr")
+                self._mark_watching()
                 return
 
         raw_bytes = self.source.read_mime(image_mime, timeout=5.0)
@@ -982,6 +988,7 @@ class ImageClipboardBridge:
 
         if self.host.publish(token, mime_map):
             self._last_bmp_sha256 = bmp_sha256
+            self._status_is_bridged = True
             dimensions = f"{width}x{height}"
             write_status(
                 self.status_file,

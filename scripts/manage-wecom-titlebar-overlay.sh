@@ -354,8 +354,7 @@ if [[ "${WECOM_CLEANUP_SHADOW:-1}" != '0' && \
 fi
 if [[ "${WECOM_CLEANUP_STUCK_TOOLTIP:-1}" != '0' && \
       -x "${SCRIPT_DIR}/cleanup-wecom-stuck-tooltip.sh" ]] && \
-   command -v timeout >/dev/null 2>&1 && \
-   { command -v qdbus6 >/dev/null 2>&1 || command -v qdbus >/dev/null 2>&1; }; then
+   command -v timeout >/dev/null 2>&1; then
     tooltip_cleanup_available=1
 fi
 
