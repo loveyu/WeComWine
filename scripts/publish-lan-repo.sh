@@ -50,6 +50,15 @@ done
 runtime_files="$(flatpak info --user --show-location "${REFS[0]}")/files"
 (cd "${runtime_files}" && sha256sum --quiet --check share/shared-wine/fonts.sha256)
 
+# 先在临时目录准备源码归档，确保全部归档成功后再推进 OSTree summary。
+for project in "${PROJECTS[@]}"; do
+    project_dir="${PROJECT_DIR}/../${project}"
+    git -C "${project_dir}" archive --format=tar --prefix="${project}/" HEAD | \
+        gzip -n > "${TEMP_DIR}/${project}.tar.gz"
+    printf '%s\t%s\n' "${project}" "$(git -C "${project_dir}" rev-parse HEAD)" \
+        >> "${TEMP_DIR}/sources.tsv"
+done
+
 # 先写入基础包和应用提交，最后统一更新 summary；保留旧提交和增量回滚历史。
 for index in "${!REFS[@]}"; do
     flatpak build-commit-from --disable-fsync --no-update-summary \
@@ -59,19 +68,26 @@ for index in "${!REFS[@]}"; do
 done
 flatpak build-update-repo --generate-static-deltas --static-delta-jobs=2 "${REPO}"
 
-# 两个开发者工具仍使用宿主启动脚本；随包提供固定提交的无用户数据源码集成。
-for project in "${PROJECTS[@]}"; do
-    project_dir="${PROJECT_DIR}/../${project}"
-    git -C "${project_dir}" archive --format=tar --prefix="${project}/" HEAD | \
-        gzip -n > "${TEMP_DIR}/${project}.tar.gz"
-    printf '%s\t%s\n' "${project}" "$(git -C "${project_dir}" rev-parse HEAD)" \
-        >> "${TEMP_DIR}/sources.tsv"
-done
 for ref in "${REFS[@]}"; do
     printf '%s\t%s\n' "${ref}" "$(<"${REPO}/refs/heads/${ref}")" \
         >> "${TEMP_DIR}/refs.tsv"
 done
 (cd "${TEMP_DIR}" && sha256sum ./*.tar.gz > SHA256SUMS)
-install -m 0644 "${TEMP_DIR}"/*.tar.gz "${TEMP_DIR}/sources.tsv" \
-    "${TEMP_DIR}/refs.tsv" "${TEMP_DIR}/SHA256SUMS" "${LAN_ROOT}/integration/"
+
+# 同目录临时文件 + mv 原子替换，清单文件最后更新，避免并发拉取读到半写文件。
+publish_integration_file() {
+    local src="$1"
+    local name
+    local staged_tmp
+    name="$(basename -- "${src}")"
+    staged_tmp="${LAN_ROOT}/integration/.${name}.tmp.$$"
+    install -m 0644 "${src}" "${staged_tmp}"
+    mv -f -- "${staged_tmp}" "${LAN_ROOT}/integration/${name}"
+}
+for archive_file in "${TEMP_DIR}"/*.tar.gz; do
+    publish_integration_file "${archive_file}"
+done
+publish_integration_file "${TEMP_DIR}/sources.tsv"
+publish_integration_file "${TEMP_DIR}/refs.tsv"
+publish_integration_file "${TEMP_DIR}/SHA256SUMS"
 printf '已发布共享底层、三个应用层和宿主启动集成：%s\n' "${LAN_ROOT}"

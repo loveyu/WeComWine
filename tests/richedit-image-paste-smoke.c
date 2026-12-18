@@ -228,7 +228,8 @@ int wmain(void)
         if (SUCCEEDED(hr))
         {
             class_ok = IsEqualCLSID(&object.clsid, &CLSID_WeComImage);
-            size_ok = object.sizel.cx > 0 && object.sizel.cy > 0;
+            /* HIMETRIC (0.01 mm): even a 4x4 bitmap at 96 DPI is ~106x106. */
+            size_ok = object.sizel.cx >= 100 && object.sizel.cy >= 100;
             storage_null = object.pstg == NULL;
             if (object.poleobj) IOleObject_Release(object.poleobj);
             if (object.pstg) IStorage_Release(object.pstg);

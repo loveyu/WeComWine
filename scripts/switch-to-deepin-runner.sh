@@ -8,24 +8,8 @@ source "${SCRIPT_DIR}/common.sh"
 STATUS_FILE="${STATE_DIR}/deepin-switch.status"
 LOCK_FILE="${STATE_DIR}/deepin-switch.lock"
 START_AFTER_SWITCH=0
-previous_runner="${PORTAL_FLATPAK_APP}"
+previous_runner="${ACTIVE_FLATPAK_APP}"
 switch_complete=0
-
-if [[ -s "${RUNNER_STATE_FILE}" ]]; then
-    previous_runner="$(<"${RUNNER_STATE_FILE}")"
-fi
-
-on_error() {
-    local exit_code="$?"
-
-    if (( switch_complete == 0 )); then
-        printf '%s\n' "${previous_runner}" > "${RUNNER_STATE_FILE}"
-    fi
-    write_status "${STATUS_FILE}" "failed" \
-        "exit=${exit_code},restored-runner=${previous_runner}"
-    exit "${exit_code}"
-}
-trap on_error ERR
 
 if [[ "${1:-}" == "--start" ]]; then
     START_AFTER_SWITCH=1
@@ -36,16 +20,33 @@ fi
 
 exec 9> "${LOCK_FILE}"
 if ! flock -n 9; then
-    write_status "${STATUS_FILE}" "waiting-lock" "${LOCK_FILE}"
+    printf '%s deepin runner switch already running lock=%s\n' \
+        "$(date --iso-8601=seconds)" "${LOCK_FILE}" >&2
     exit 75
 fi
 
+on_error() {
+    local exit_code="$?"
+
+    if (( switch_complete == 0 )); then
+        write_atomic_file "${RUNNER_STATE_FILE}" "${previous_runner}"$'\n'
+    fi
+    write_status "${STATUS_FILE}" "failed" \
+        "exit=${exit_code},restored-runner=${previous_runner}"
+    exit "${exit_code}"
+}
+trap on_error ERR
+
 flatpak info --user "${DEEPIN_FLATPAK_APP}//${DEEPIN_FLATPAK_BRANCH}" >/dev/null
-if flatpak run --user --command=sh "${DEEPIN_FLATPAK_APP}" -c '
+if flatpak run --user --branch="${DEEPIN_FLATPAK_BRANCH}" --command=sh "${DEEPIN_FLATPAK_APP}" -c '
     test ! -e /app/bin/winedbg &&
     test ! -e /app/bin/winegdb &&
     test ! -e /app/lib/wine/i386-windows/winedbg.exe &&
-    test ! -e /app/lib/wine/x86_64-windows/winedbg.exe
+    test ! -e /app/lib/wine/x86_64-windows/winedbg.exe &&
+    test ! -e /app/deepin-wine10-stable/bin/winedbg &&
+    test ! -e /app/deepin-wine10-stable/bin/winegdb &&
+    test ! -e /app/deepin-wine10-stable/lib/wine/i386-windows/winedbg.exe &&
+    test ! -e /app/deepin-wine10-stable/lib/wine/x86_64-windows/winedbg.exe
 '; then
     :
 else
@@ -59,14 +60,14 @@ flatpak kill "${FLATPAK_APP}" 2>/dev/null || true
 flatpak kill "${PORTAL_FLATPAK_APP}" 2>/dev/null || true
 flatpak kill "${DEEPIN_FLATPAK_APP}" 2>/dev/null || true
 
-printf '%s\n' "${DEEPIN_FLATPAK_APP}" > "${RUNNER_STATE_FILE}"
+write_atomic_file "${RUNNER_STATE_FILE}" "${DEEPIN_FLATPAK_APP}"$'\n'
 
 # Reload common.sh after selecting the new runner. Initialize exclusively
 # from Deepin's complete, version-matched 5.0.7 prefix and adapter.
 source "${SCRIPT_DIR}/common.sh"
 write_status "${STATUS_FILE}" "initialize-deepin-prefix" "${DEEPIN_WINEPREFIX_HOST}"
-flatpak_wine sh /app/share/wecom-deepin/initialize-prefix.sh
-flatpak_wine sh /app/share/wecom-deepin/migrate-prefix-to-wine10.sh
+flatpak_wine bash /app/share/wecom-deepin/initialize-prefix.sh
+flatpak_wine bash /app/share/wecom-deepin/migrate-prefix-to-wine10.sh
 
 write_status "${STATUS_FILE}" "prepared" \
     "runner=${DEEPIN_FLATPAK_APP},prefix=${DEEPIN_WINEPREFIX_HOST}"

@@ -30,8 +30,8 @@ diff --git a/dlls/comdlg32/itemdlg.c b/dlls/comdlg32/itemdlg.c
  
 @@ -2876,7 +2876,7 @@ static HRESULT try_portal_itemdlg(FileDialogImpl *This, HWND hwndOwner)
  {
-     struct portal_open_file_params open_params = {0};
-     struct portal_save_file_params save_params = {0};
+     struct portal_open_file_params *open_params = NULL;
+     struct portal_save_file_params *save_params = NULL;
 -    WCHAR folder_w[MAX_PATH];
 +    WCHAR folder_w[PORTAL_PATH_MAX];
      WCHAR *dir;

@@ -13,6 +13,8 @@ wmctrl_available=0
 shadow_cleanup_available=0
 shadow_cleanup_pid=''
 last_active_window=''
+last_non_wecom_active_window=''
+last_scan_found_wecom=0
 declare -A hidden_windows=()
 
 log() {
@@ -54,16 +56,6 @@ window_details() {
     '
 }
 
-absolute_value() {
-    local value="$1"
-
-    if (( value < 0 )); then
-        printf '%d\n' "$(( -value ))"
-    else
-        printf '%d\n' "${value}"
-    fi
-}
-
 titlebar_owner() {
     local window_id="$1"
     local properties=''
@@ -73,6 +65,7 @@ titlebar_owner() {
     local overlay_map_state overlay_override_redirect
     local owner_x owner_y owner_width owner_height owner_depth
     local owner_map_state owner_override_redirect
+    local dx dy dw
 
     properties="$(window_properties "${window_id}")" || return 1
     grep -Eqi '^WM_CLASS\(STRING\) = "wxwork\.exe", "(wxwork\.exe|Wine|com\.qq\.weixin\.work\.deepin)"$' \
@@ -110,32 +103,29 @@ titlebar_owner() {
     (( overlay_depth == 32 && owner_depth == 24 )) || return 1
     (( overlay_height >= 24 && overlay_height <= 96 )) || return 1
     (( owner_height >= overlay_height * 4 )) || return 1
-    (( $(absolute_value "$(( overlay_x - owner_x ))") <= 8 )) || return 1
-    (( $(absolute_value "$(( overlay_y - owner_y ))") <= 8 )) || return 1
-    (( $(absolute_value "$(( overlay_width - owner_width ))") <= 8 )) || return 1
+    dx=$(( overlay_x - owner_x )); (( dx < 0 )) && dx=$(( -dx ))
+    dy=$(( overlay_y - owner_y )); (( dy < 0 )) && dy=$(( -dy ))
+    dw=$(( overlay_width - owner_width )); (( dw < 0 )) && dw=$(( -dw ))
+    (( dx <= 8 && dy <= 8 && dw <= 8 )) || return 1
 
-    printf '%s\n' "${owner_id}"
+    local owner_fullscreen=0
+    if grep -Eq '^_NET_WM_STATE.*_NET_WM_STATE_FULLSCREEN' <<< "${owner_properties}"; then
+        owner_fullscreen=1
+    fi
+    printf '%s %s %s\n' "${owner_id}" "${overlay_map_state}" "${owner_fullscreen}"
 }
 
 active_window() {
-    xprop -root "${ACTIVE_WINDOW_PROPERTY}" 2>/dev/null | awk '
-        match($0, /0x[0-9a-fA-F]+/) { print substr($0, RSTART, RLENGTH); exit }
-    '
+    local output=''
+    output="$(xprop -root "${ACTIVE_WINDOW_PROPERTY}" 2>/dev/null || true)"
+    awk 'match($0, /0x[0-9a-fA-F]+/) { print substr($0, RSTART, RLENGTH); exit }' <<< "${output}"
 }
 
 restore_maximized_work_area() {
     local owner_id="$1"
-    local owner_properties=''
+    local owner_fullscreen="${2:-0}"
 
-    (( wmctrl_available != 0 )) || return 0
-    owner_properties="$(window_properties "${owner_id}")" || return 0
-    grep -Eq '^_NET_WM_STATE.*_NET_WM_STATE_MAXIMIZED_VERT' \
-        <<< "${owner_properties}" || return 0
-    grep -Eq '^_NET_WM_STATE.*_NET_WM_STATE_MAXIMIZED_HORZ' \
-        <<< "${owner_properties}" || return 0
-    grep -Eq '^_NET_WM_STATE.*_NET_WM_STATE_FULLSCREEN' \
-        <<< "${owner_properties}" || return 0
-
+    (( wmctrl_available != 0 && owner_fullscreen != 0 )) || return 0
     # The custom maximize button can leave both maximized and fullscreen
     # hints on the main window. Ask the WM to drop only fullscreen so the
     # maximized geometry is recalculated against the desktop work area.
@@ -147,17 +137,17 @@ restore_maximized_work_area() {
 sync_window() {
     local window_id="$1"
     local current_active_window="$2"
+    local owner_info=''
     local owner_id=''
-    local details=''
     local map_state=''
+    local owner_fullscreen=0
 
-    owner_id="$(titlebar_owner "${window_id}")" || {
+    owner_info="$(titlebar_owner "${window_id}")" || {
         unset 'hidden_windows['"${window_id}"']'
         return 0
     }
-    restore_maximized_work_area "${owner_id}"
-    details="$(window_details "${window_id}")" || return 0
-    map_state="$(awk '{ print $6 }' <<< "${details}")"
+    read -r owner_id map_state owner_fullscreen <<< "${owner_info}"
+    restore_maximized_work_area "${owner_id}" "${owner_fullscreen}"
 
     if [[ "${current_active_window,,}" == "${owner_id,,}" ]]; then
         if [[ -n "${hidden_windows[${window_id}]:-}" && \
@@ -181,17 +171,28 @@ trigger_shadow_cleanup() {
 
     [[ "${current_active_window}" != "${last_active_window}" ]] || return 0
     # A new active window may publish its hints after the activation event.
-    # Retry until it is identified, then only check again after focus changes.
+    # Cache confirmed non-WeCom windows so idle scans do not re-query xprop.
     last_active_window=''
     (( shadow_cleanup_available != 0 )) || return 0
-    [[ -n "${current_active_window}" && "${current_active_window}" != '0x0' ]] || return 0
+    [[ -n "${current_active_window}" && "${current_active_window}" != '0x0' ]] || {
+        last_non_wecom_active_window="${current_active_window}"
+        return 0
+    }
+    [[ "${current_active_window}" != "${last_non_wecom_active_window}" ]] || return 0
     properties="$(window_properties "${current_active_window}")" || return 0
-    grep -Eqi '^WM_CLASS\(STRING\) = "wxwork\.exe", "(wxwork\.exe|Wine|com\.qq\.weixin\.work\.deepin)"$' \
-        <<< "${properties}" || return 0
-    grep -Eq '^_NET_WM_NAME\([^)]*\) = "企业微信"$' \
-        <<< "${properties}" || return 0
-    grep -Eq '^_NET_WM_WINDOW_TYPE.*_NET_WM_WINDOW_TYPE_NORMAL' \
-        <<< "${properties}" || return 0
+    if ! grep -Eqi '^WM_CLASS\(STRING\) = "wxwork\.exe", "(wxwork\.exe|Wine|com\.qq\.weixin\.work\.deepin)"$' \
+        <<< "${properties}" || \
+       ! grep -Eq '^_NET_WM_NAME\([^)]*\) = "企业微信"$' \
+        <<< "${properties}" || \
+       ! grep -Eq '^_NET_WM_WINDOW_TYPE.*_NET_WM_WINDOW_TYPE_NORMAL' \
+        <<< "${properties}"; then
+        # 已有 WM_CLASS 的明确非企微窗口缓存跳过，避免每轮空载重复 fork xprop。
+        if grep -Fq 'WM_CLASS(' <<< "${properties}"; then
+            last_non_wecom_active_window="${current_active_window}"
+        fi
+        return 0
+    fi
+    last_non_wecom_active_window=''
 
     # Coalesce activations while the previous check is running. Keep the
     # titlebar event loop responsive while the Wine helper starts and checks.
@@ -203,7 +204,7 @@ trigger_shadow_cleanup() {
     fi
     last_active_window="${current_active_window}"
     log "shadow-cleanup triggered owner=${current_active_window}"
-    timeout 15s "${SCRIPT_DIR}/inspect-wecom-shadow.sh" --cleanup &
+    timeout -k 5s 15s "${SCRIPT_DIR}/inspect-wecom-shadow.sh" --cleanup &
     shadow_cleanup_pid=$!
 }
 
@@ -212,12 +213,14 @@ scan_windows() {
     local window_tree=''
     local window_id=''
     local cached_window_id=''
+    local found_wecom=0
     local -A active_windows=()
 
     current_active_window="$(active_window)"
     window_tree="$(xwininfo -root -tree 2>/dev/null || true)"
     while IFS= read -r window_id; do
         [[ -n "${window_id}" ]] || continue
+        found_wecom=1
         active_windows["${window_id}"]=1
         sync_window "${window_id}" "${current_active_window}"
     done < <(awk '
@@ -234,6 +237,11 @@ scan_windows() {
         fi
     done
     trigger_shadow_cleanup "${current_active_window}"
+    if (( found_wecom != 0 )) || [[ -n "${last_active_window}" ]]; then
+        last_scan_found_wecom=1
+    else
+        last_scan_found_wecom=0
+    fi
 }
 
 stop_event_reader() {
@@ -288,6 +296,15 @@ else
     log 'work-area correction disabled: missing command=wmctrl'
 fi
 
+if [[ -z "${DISPLAY:-}" ]] && command -v systemctl >/dev/null 2>&1; then
+    env_dump="$(systemctl --user show-environment 2>/dev/null || true)"
+    for variable in DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS; do
+        [[ -n "${!variable:-}" ]] && continue
+        value="$(sed -n "s/^${variable}=//p" <<< "${env_dump}" | head -n 1 || true)"
+        [[ -n "${value}" ]] && export "${variable}=${value}"
+    done
+fi
+
 if [[ -z "${DISPLAY:-}" ]]; then
     log 'disabled: DISPLAY is not set'
     exit 69
@@ -324,18 +341,32 @@ while true; do
         exec stdbuf -oL xprop -spy -root \
             "${ACTIVE_WINDOW_PROPERTY}" "${CLIENT_LIST_PROPERTY}" 2>/dev/null
     }
-    event_pid="${WECOM_XPROP_EVENTS_PID}"
+    event_pid="${WECOM_XPROP_EVENTS_PID:-}"
+    event_fd="${WECOM_XPROP_EVENTS[0]:-}"
+    if [[ -z "${event_pid}" || -z "${event_fd}" ]]; then
+        wait "${event_pid}" 2>/dev/null || true
+        event_pid=''
+        sleep 1
+        continue
+    fi
 
     while true; do
-        if IFS= read -r -t 2 \
-            -u "${WECOM_XPROP_EVENTS[0]}" _event; then
+        read_timeout=2
+        (( last_scan_found_wecom == 0 )) && read_timeout=5
+        if IFS= read -r -t "${read_timeout}" -u "${event_fd}" _event; then
+            # 合并同一时刻涌入的根属性事件，避免切换焦点时积压延迟。
+            while IFS= read -r -t 0 -u "${event_fd}" _discard; do
+                IFS= read -r -t 0.01 -u "${event_fd}" _discard || break
+            done
             scan_windows
-            # Wine can map the unmanaged titlebar shortly after KWin has
-            # published the managed owner in the client list.
-            sleep 0.1
-            scan_windows
-            sleep 0.4
-            scan_windows
+            if (( last_scan_found_wecom != 0 )); then
+                # Wine can map the unmanaged titlebar shortly after KWin has
+                # published the managed owner in the client list.
+                sleep 0.1
+                scan_windows
+                sleep 0.4
+                scan_windows
+            fi
         elif kill -0 "${event_pid}" 2>/dev/null; then
             # Catch delayed window creation and application-driven remaps.
             scan_windows

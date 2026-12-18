@@ -80,4 +80,47 @@ rm -f -- "${TEST_ROOT}/systemctl.log"
 run_install 1
 [[ ! -e "${TEST_ROOT}/systemctl.log" ]]
 
+# 不含旧规则时，即使缺少 kwriteconfig6/kreadconfig6 也应直接跳过并退出 0。
+kwin_cfg="${TEST_ROOT}/kwin-clean/kwinrulesrc"
+mkdir -p "$(dirname -- "${kwin_cfg}")"
+printf '[General]\ncount=0\n' > "${kwin_cfg}"
+narrow_bin="${TEST_ROOT}/narrow-bin"
+mkdir -p "${narrow_bin}"
+for cmd in bash grep; do
+    ln -s "$(command -v "${cmd}")" "${narrow_bin}/${cmd}"
+done
+PATH="${narrow_bin}" XDG_CONFIG_HOME="${TEST_ROOT}/kwin-clean" \
+    bash "${PROJECT_DIR}/scripts/remove-stale-kwin-rule.sh"
+
+# CEF 补丁脚本应安全跳过 0 字节文件，并对合法布局完成原子补丁与快速路径复用。
+cef_root="${TEST_ROOT}/cef-wxwork"
+cef_status="${TEST_ROOT}/cef.status"
+mkdir -p "${cef_root}/5.0.7.6005/compatible_web"
+: > "${cef_root}/5.0.7.6005/compatible_web/libcef.dll"
+WECOM_CEF_STANDALONE=1 WECOM_CEF_ROOT="${cef_root}" WECOM_CEF_STATUS_FILE="${cef_status}" \
+    bash "${PROJECT_DIR}/scripts/patch-wecom-cef.sh" 2>/dev/null
+grep -Fq 'stage=unsupported' "${cef_status}"
+
+python3 - "${cef_root}/5.0.7.6005/compatible_web/libcef.dll" <<'PY'
+import sys
+# 构造 38 字节目标指令序列，带前后填充
+payload = (
+    b"\x00" * 64
+    + b"\x68\x01\x02\x03\x04\xff\x15\x10\x20\x30\x40\x85\xc0\x0f\x84\x05\x00\x00\x00"
+    + b"\x83\xbd\x2c\xff\xff\xff\x04"
+    + b"\x0f\x85\x11\x22\x33\x44"
+    + b"\xff\x15\xaa\xbb\xcc\xdd"
+    + b"\x00" * 64
+)
+with open(sys.argv[1], "wb") as fh:
+    fh.write(payload)
+PY
+WECOM_CEF_STANDALONE=1 WECOM_CEF_ROOT="${cef_root}" WECOM_CEF_STATUS_FILE="${cef_status}" \
+    bash "${PROJECT_DIR}/scripts/patch-wecom-cef.sh" > "${TEST_ROOT}/cef1.log"
+grep -Fq 'stage=patched' "${cef_status}"
+# 二次运行命中快速路径，无新输出且状态仍为 patched
+WECOM_CEF_STANDALONE=1 WECOM_CEF_ROOT="${cef_root}" WECOM_CEF_STATUS_FILE="${cef_status}" \
+    bash "${PROJECT_DIR}/scripts/patch-wecom-cef.sh" > "${TEST_ROOT}/cef2.log"
+[[ ! -s "${TEST_ROOT}/cef2.log" ]]
+
 printf '用户级集成安装和顶栏服务启用测试通过。\n'

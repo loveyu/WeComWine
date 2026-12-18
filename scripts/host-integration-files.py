@@ -19,11 +19,14 @@ DESKTOP_NAME = "io.github.loveyu.WeComWine.desktop"
 
 
 def roots() -> dict[str, Path]:
-    home = Path.home()
-    data = Path(os.environ.get("XDG_DATA_HOME", home / ".local/share"))
-    config = Path(os.environ.get("XDG_CONFIG_HOME", home / ".config"))
-    install = Path(os.environ.get("WECOM_INSTALL_ROOT", data / "wecom-wine-flatpak"))
-    if not install.is_absolute() or install in (Path("/"), home, data, config):
+    home = Path.home().resolve()
+    data = Path(os.environ.get("XDG_DATA_HOME") or str(home / ".local/share")).resolve()
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or str(home / ".config")).resolve()
+    raw_install = Path(os.environ.get("WECOM_INSTALL_ROOT") or str(data / "wecom-wine-flatpak"))
+    if not raw_install.is_absolute():
+        raise ValueError("安装目录必须是独立的绝对路径")
+    install = raw_install.resolve()
+    if install in (Path("/"), home, data, config):
         raise ValueError("安装目录必须是独立的绝对路径")
     return {"install": install, "data": data, "config": config}
 
@@ -62,10 +65,25 @@ def record(source: Path, locations: dict[str, Path]) -> None:
     if desktop.is_file() and "Exec=systemctl --user start wecom-flatpak-poc.target" in desktop.read_text():
         entries.add(("data", f"applications/{DESKTOP_NAME}"))
 
+    manifest_path = locations["install"] / ".installed-files.json"
+    # 升级时清理旧清单中已下线的旧项目文件，保留用户自行新增的文件。
+    if manifest_path.is_file():
+        try:
+            old_manifest = json.loads(manifest_path.read_text())
+            if old_manifest.get("version") == 1:
+                for old_root, old_rel in old_manifest.get("files", []):
+                    if (old_root, old_rel) in entries:
+                        continue
+                    old_posix = PurePosixPath(old_rel)
+                    if old_root == "install" and not old_posix.is_absolute() and ".." not in old_posix.parts:
+                        (locations["install"] / old_rel).unlink(missing_ok=True)
+        except (OSError, ValueError, TypeError):
+            pass
+
     manifest = {"version": 1, "files": sorted(entries)}
-    (locations["install"] / ".installed-files.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
-    )
+    manifest_tmp = locations["install"] / f".installed-files.json.tmp.{os.getpid()}"
+    manifest_tmp.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+    manifest_tmp.replace(manifest_path)
 
 
 def remove(locations: dict[str, Path]) -> None:

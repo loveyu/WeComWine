@@ -7,14 +7,17 @@ from __future__ import annotations
 import argparse
 import ctypes
 import ctypes.util
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 
-PROPERTY_CHANGE_INTERVAL_SECONDS = 0.25
+FALLBACK_RESCAN_INTERVAL_SECONDS = 5.0
+PROPERTY_CHANGE_MASK = 1 << 22
 DESKTOP_FILE_ID = b"io.github.loveyu.WeComWine"
 ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
@@ -76,9 +79,12 @@ class X11:
         self.skip_taskbar = self.atom("_NET_WM_STATE_SKIP_TASKBAR")
         self.wm_class = self.atom("WM_CLASS")
         self.kde_desktop_file = self.atom("_KDE_NET_WM_DESKTOP_FILE")
-        self.icon_values = icon_values
         self.icon_array = (ctypes.c_ulong * len(icon_values))(*icon_values)
-        self.icon_bytes = len(icon_values) * 4
+        self.icon_length = len(icon_values)
+        self.icon_bytes = self.icon_length * 4
+        self.fd = self.lib.XConnectionNumber(self.display)
+        self.lib.XSelectInput(self.display, self.root, PROPERTY_CHANGE_MASK)
+        self.lib.XFlush(self.display)
 
     ERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
 
@@ -125,6 +131,14 @@ class X11:
         self.lib.XFree.restype = ctypes.c_int
         self.lib.XFlush.argtypes = [ctypes.c_void_p]
         self.lib.XFlush.restype = ctypes.c_int
+        self.lib.XConnectionNumber.argtypes = [ctypes.c_void_p]
+        self.lib.XConnectionNumber.restype = ctypes.c_int
+        self.lib.XSelectInput.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_long]
+        self.lib.XSelectInput.restype = ctypes.c_int
+        self.lib.XPending.argtypes = [ctypes.c_void_p]
+        self.lib.XPending.restype = ctypes.c_int
+        self.lib.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        self.lib.XNextEvent.restype = ctypes.c_int
         self.lib.XCloseDisplay.argtypes = [ctypes.c_void_p]
         self.lib.XCloseDisplay.restype = ctypes.c_int
         self.lib.XSetErrorHandler.argtypes = [self.ERROR_HANDLER]
@@ -242,7 +256,7 @@ class X11:
             32,
             0,
             ctypes.cast(self.icon_array, ctypes.POINTER(ctypes.c_ubyte)),
-            len(self.icon_values),
+            self.icon_length,
         )
         desktop_file = (ctypes.c_ubyte * len(DESKTOP_FILE_ID)).from_buffer_copy(
             DESKTOP_FILE_ID
@@ -273,6 +287,16 @@ class X11:
             print(f"企业微信窗口图标已规范化：0x{window:x}", flush=True)
         return changed
 
+    def wait_for_change(self, timeout: float) -> None:
+        buf = (ctypes.c_long * 24)()
+        try:
+            readable, _, _ = select.select([self.fd], [], [], timeout)
+        except InterruptedError:
+            return
+        if readable:
+            while self.lib.XPending(self.display) > 0:
+                self.lib.XNextEvent(self.display, ctypes.byref(buf))
+
     def close(self) -> None:
         if self.display:
             self.lib.XCloseDisplay(self.display)
@@ -284,17 +308,28 @@ def main() -> int:
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
 
+    stopping = False
+
+    def _stop(_signum: int, _frame: object) -> None:
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+
     project_dir = Path(__file__).resolve().parent.parent
     icon_values = load_icons(project_dir)
     x11 = X11(icon_values)
+    del icon_values
     try:
-        while True:
+        while not stopping:
             x11.normalize()
             if args.once:
                 return 0
-            time.sleep(PROPERTY_CHANGE_INTERVAL_SECONDS)
+            x11.wait_for_change(FALLBACK_RESCAN_INTERVAL_SECONDS)
     finally:
         x11.close()
+    return 0
 
 
 if __name__ == "__main__":

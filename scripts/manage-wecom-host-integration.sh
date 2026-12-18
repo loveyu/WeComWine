@@ -7,7 +7,10 @@ source "${SCRIPT_DIR}/common.sh"
 load_desktop_environment
 icon_pid=''
 clipboard_pid=''
+icon_disabled=0
+clipboard_disabled=0
 helpers_active=0
+list_check_counter=0
 observation_file="${SCRIPT_DIR}/../.flatpak-observed"
 
 stop_helpers() {
@@ -19,22 +22,41 @@ stop_helpers() {
     done
     icon_pid=''
     clipboard_pid=''
+    icon_disabled=0
+    clipboard_disabled=0
     helpers_active=0
 }
 trap stop_helpers EXIT
 trap 'exit 0' TERM INT
 
 ensure_helpers_running() {
-    if [[ "${WECOM_MANAGE_WINDOW_ICON:-1}" != '0' ]]; then
-        if [[ -z "${icon_pid}" ]] || ! kill -0 "${icon_pid}" 2>/dev/null; then
-            [[ -n "${icon_pid}" ]] && wait "${icon_pid}" 2>/dev/null || true
+    local helper_exit=0
+
+    if [[ "${WECOM_MANAGE_WINDOW_ICON:-1}" != '0' ]] && (( icon_disabled == 0 )); then
+        if [[ -n "${icon_pid}" ]] && ! kill -0 "${icon_pid}" 2>/dev/null; then
+            helper_exit=0
+            wait "${icon_pid}" 2>/dev/null || helper_exit=$?
+            icon_pid=''
+            # 正常降级退出（缺依赖 69 或被抢锁退出 0）时，本轮实例周期不再反复拉起。
+            if (( helper_exit == 0 || helper_exit == 69 )); then
+                icon_disabled=1
+            fi
+        fi
+        if [[ -z "${icon_pid}" ]] && (( icon_disabled == 0 )); then
             "${SCRIPT_DIR}/manage-wecom-window-icon.sh" &
             icon_pid=$!
         fi
     fi
-    if [[ "${WECOM_IMAGE_CLIPBOARD_BRIDGE:-1}" != '0' ]]; then
-        if [[ -z "${clipboard_pid}" ]] || ! kill -0 "${clipboard_pid}" 2>/dev/null; then
-            [[ -n "${clipboard_pid}" ]] && wait "${clipboard_pid}" 2>/dev/null || true
+    if [[ "${WECOM_IMAGE_CLIPBOARD_BRIDGE:-1}" != '0' ]] && (( clipboard_disabled == 0 )); then
+        if [[ -n "${clipboard_pid}" ]] && ! kill -0 "${clipboard_pid}" 2>/dev/null; then
+            helper_exit=0
+            wait "${clipboard_pid}" 2>/dev/null || helper_exit=$?
+            clipboard_pid=''
+            if (( helper_exit == 0 || helper_exit == 69 )); then
+                clipboard_disabled=1
+            fi
+        fi
+        if [[ -z "${clipboard_pid}" ]] && (( clipboard_disabled == 0 )); then
             "${SCRIPT_DIR}/bridge-wecom-image-clipboard.sh" &
             clipboard_pid=$!
         fi
@@ -43,18 +65,22 @@ ensure_helpers_running() {
 }
 
 while true; do
-    # list/ps 都是本机查询。查询失败时保留文件，等待下一次检查。
-    if applications="$(flatpak list --app --columns=application)"; then
-        if grep -Eq '^io\.github\.loveyu\.WeComWine(\.Deepin)?$' <<< "${applications}"; then
-            [[ -f "${observation_file}" ]] || : > "${observation_file}"
-        elif [[ -f "${observation_file}" ]]; then
-            stop_helpers
-            printf '企业微信 Flatpak 已卸载，开始清理本项目宿主集成。\n'
-            exec env WECOM_UNINSTALL_FROM_SERVICE=1 "${SCRIPT_DIR}/uninstall-user.sh"
+    # 卸载检查每 30 秒执行一次（首次立即执行），降低常驻空闲的 flatpak fork 频率。
+    if (( list_check_counter == 0 )); then
+        if applications="$(flatpak list --app --columns=application)"; then
+            if grep -Eq '^io\.github\.loveyu\.WeComWine(\.Deepin)?$' <<< "${applications}"; then
+                [[ -f "${observation_file}" ]] || : > "${observation_file}"
+            elif [[ -f "${observation_file}" ]]; then
+                stop_helpers
+                printf '企业微信 Flatpak 已卸载，开始清理本项目宿主集成。\n'
+                exec env WECOM_UNINSTALL_FROM_SERVICE=1 "${SCRIPT_DIR}/uninstall-user.sh"
+            fi
         fi
     fi
+    list_check_counter=$(( (list_check_counter + 1) % 6 ))
+
     if instances="$(flatpak ps --columns=instance,application)"; then
-        active_instances="$(awk '$2 == "io.github.loveyu.WeComWine.Deepin" { print $1 }' <<< "${instances}" | sort)"
+        active_instances="$(awk '$2 == "io.github.loveyu.WeComWine.Deepin" { print $1; exit }' <<< "${instances}")"
         if [[ -n "${active_instances}" ]]; then
             ensure_helpers_running
         elif (( helpers_active != 0 )); then

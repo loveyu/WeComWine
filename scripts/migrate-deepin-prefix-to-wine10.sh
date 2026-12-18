@@ -47,22 +47,44 @@ if [[ -e "${backup_dir}" ]]; then
     fi
 fi
 
+backup_tmp=''
+cleanup_backup_tmp() {
+    [[ -n "${backup_tmp}" ]] && rm -rf -- "${backup_tmp}"
+}
+
 if (( reuse_existing_backup == 0 )); then
-    install -d "${backup_dir}"
-    cp -a "${windows_dir}/system32" "${backup_dir}/system32"
-    cp -a "${windows_dir}/syswow64" "${backup_dir}/syswow64"
+    "${engine_root}/bin/wineserver" -k >/dev/null 2>&1 || true
+    /app/bin/wineserver -k >/dev/null 2>&1 || true
+    backup_tmp="${backup_dir}.tmp.$$"
+    rm -rf -- "${backup_tmp}"
+    trap cleanup_backup_tmp EXIT
+    install -d "${backup_tmp}"
+    cp -a "${windows_dir}/system32" "${backup_tmp}/system32"
+    cp -a "${windows_dir}/syswow64" "${backup_tmp}/syswow64"
     if [[ -f "${engine_marker}" ]]; then
-        cp -a "${engine_marker}" "${backup_dir}/wine-engine"
+        cp -a "${engine_marker}" "${backup_tmp}/wine-engine"
     fi
+    mv -T "${backup_tmp}" "${backup_dir}"
+    backup_tmp=''
+    trap - EXIT
 fi
 
 rollback_migration() {
+    local restore_s32="${windows_dir}/system32.restore.$$"
+    local restore_s64="${windows_dir}/syswow64.restore.$$"
+
     trap - ERR
-    rm -rf -- "${windows_dir}/system32" "${windows_dir}/syswow64"
-    cp -a "${backup_dir}/system32" "${windows_dir}/system32"
-    cp -a "${backup_dir}/syswow64" "${windows_dir}/syswow64"
+    "${engine_root}/bin/wineserver" -k >/dev/null 2>&1 || true
+    rm -rf -- "${restore_s32}" "${restore_s64}"
+    if cp -a "${backup_dir}/system32" "${restore_s32}" && \
+       cp -a "${backup_dir}/syswow64" "${restore_s64}"; then
+        rm -rf -- "${windows_dir}/system32" "${windows_dir}/syswow64"
+        mv -T "${restore_s32}" "${windows_dir}/system32"
+        mv -T "${restore_s64}" "${windows_dir}/syswow64"
+    fi
     if [[ -f "${backup_dir}/wine-engine" ]]; then
-        cp -a "${backup_dir}/wine-engine" "${engine_marker}"
+        cp -a "${backup_dir}/wine-engine" "${engine_marker}.tmp.$$"
+        mv -f -- "${engine_marker}.tmp.$$" "${engine_marker}"
     else
         rm -f "${engine_marker}"
     fi
@@ -91,7 +113,8 @@ done < <(find "${windows_dir}/system32" "${windows_dir}/syswow64" \
 
 rm -f "${windows_dir}/system32/winedbg.exe" \
     "${windows_dir}/syswow64/winedbg.exe"
-printf '%s\n' "${engine_version}" > "${engine_marker}"
+printf '%s\n' "${engine_version}" > "${engine_marker}.tmp.$$"
+mv -f -- "${engine_marker}.tmp.$$" "${engine_marker}"
 trap - ERR
 
 printf '企业微信前缀已切换到 %s；Wine 11 系统目录备份已保留。\n' \

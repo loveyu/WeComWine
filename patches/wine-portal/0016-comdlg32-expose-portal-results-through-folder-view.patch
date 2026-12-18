@@ -32,7 +32,7 @@ index eea1bdac3aa..f167bb12e61 100644
      LONG ref;
  
      FILEOPENDIALOGOPTIONS options;
-@@ -4315,6 +4318,188 @@ static const IExplorerBrowserEventsVtbl vt_IExplorerBrowserEvents = {
+@@ -4315,6 +4318,572 @@ static const IExplorerBrowserEventsVtbl vt_IExplorerBrowserEvents = {
      IExplorerBrowserEvents_fnOnNavigationFailed
  };
  
@@ -89,6 +89,64 @@ index eea1bdac3aa..f167bb12e61 100644
 +    return S_OK;
 +}
 +
++static HRESULT WINAPI portal_shell_browser_ContextSensitiveHelp(IShellBrowser *iface, BOOL enter_mode)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_browser_InsertMenusSB(IShellBrowser *iface, HMENU hmenu, LPOLEMENUGROUPWIDTHS widths)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_browser_SetMenuSB(IShellBrowser *iface, HMENU hmenu, HOLEMENU holemenu, HWND hwnd)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_browser_RemoveMenusSB(IShellBrowser *iface, HMENU hmenu)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_browser_SetStatusTextSB(IShellBrowser *iface, LPCOLESTR text)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_browser_EnableModelessSB(IShellBrowser *iface, BOOL enable)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_browser_TranslateAcceleratorSB(IShellBrowser *iface, MSG *msg, WORD id)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_browser_BrowseObject(IShellBrowser *iface, LPCITEMIDLIST pidl, UINT flags)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_browser_GetViewStateStream(IShellBrowser *iface, DWORD mode, IStream **stream)
++{
++    if (stream) *stream = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_browser_GetControlWindow(IShellBrowser *iface, UINT id, HWND *hwnd)
++{
++    if (hwnd) *hwnd = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_browser_SendControlMsg(IShellBrowser *iface, UINT id, UINT msg,
++                                                          WPARAM wparam, LPARAM lparam, LRESULT *ret)
++{
++    return E_NOTIMPL;
++}
++
 +static HRESULT WINAPI portal_shell_browser_QueryActiveShellView(IShellBrowser *iface,
 +                                                                 IShellView **view)
 +{
@@ -99,12 +157,36 @@ index eea1bdac3aa..f167bb12e61 100644
 +    return S_OK;
 +}
 +
++static HRESULT WINAPI portal_shell_browser_OnViewWindowActive(IShellBrowser *iface, IShellView *view)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_browser_SetToolbarItems(IShellBrowser *iface, LPTBBUTTONSB buttons,
++                                                           UINT count, UINT flags)
++{
++    return E_NOTIMPL;
++}
++
 +static const IShellBrowserVtbl portal_shell_browser_vtbl = {
 +    .QueryInterface = portal_shell_browser_QueryInterface,
 +    .AddRef = portal_shell_browser_AddRef,
 +    .Release = portal_shell_browser_Release,
 +    .GetWindow = portal_shell_browser_GetWindow,
++    .ContextSensitiveHelp = portal_shell_browser_ContextSensitiveHelp,
++    .InsertMenusSB = portal_shell_browser_InsertMenusSB,
++    .SetMenuSB = portal_shell_browser_SetMenuSB,
++    .RemoveMenusSB = portal_shell_browser_RemoveMenusSB,
++    .SetStatusTextSB = portal_shell_browser_SetStatusTextSB,
++    .EnableModelessSB = portal_shell_browser_EnableModelessSB,
++    .TranslateAcceleratorSB = portal_shell_browser_TranslateAcceleratorSB,
++    .BrowseObject = portal_shell_browser_BrowseObject,
++    .GetViewStateStream = portal_shell_browser_GetViewStateStream,
++    .GetControlWindow = portal_shell_browser_GetControlWindow,
++    .SendControlMsg = portal_shell_browser_SendControlMsg,
 +    .QueryActiveShellView = portal_shell_browser_QueryActiveShellView,
++    .OnViewWindowActive = portal_shell_browser_OnViewWindowActive,
++    .SetToolbarItems = portal_shell_browser_SetToolbarItems,
 +};
 +
 +static HRESULT WINAPI portal_shell_view_QueryInterface(IShellView *iface,
@@ -144,11 +226,88 @@ index eea1bdac3aa..f167bb12e61 100644
 +    return S_OK;
 +}
 +
++static HRESULT WINAPI portal_shell_view_ContextSensitiveHelp(IShellView *iface, BOOL enter_mode)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_view_TranslateAccelerator(IShellView *iface, MSG *msg)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_view_EnableModeless(IShellView *iface, BOOL enable)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_view_UIActivate(IShellView *iface, UINT state)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_view_Refresh(IShellView *iface)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_view_CreateViewWindow(IShellView *iface, IShellView *prev,
++                                                         LPCFOLDERSETTINGS settings, IShellBrowser *browser,
++                                                         RECT *rect, HWND *hwnd)
++{
++    if (hwnd) *hwnd = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_view_DestroyViewWindow(IShellView *iface)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_view_GetCurrentInfo(IShellView *iface, LPFOLDERSETTINGS settings)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_view_AddPropertySheetPages(IShellView *iface, DWORD reserved,
++                                                              LPFNSVADDPROPSHEETPAGE pfn, LPARAM lparam)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_view_SaveViewState(IShellView *iface)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_view_SelectItem(IShellView *iface, LPCITEMIDLIST pidl, SVSIF flags)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_shell_view_GetItemObject(IShellView *iface, UINT item, REFIID riid, void **ppv)
++{
++    if (ppv) *ppv = NULL;
++    return E_NOTIMPL;
++}
++
 +static const IShellViewVtbl portal_shell_view_vtbl = {
 +    .QueryInterface = portal_shell_view_QueryInterface,
 +    .AddRef = portal_shell_view_AddRef,
 +    .Release = portal_shell_view_Release,
 +    .GetWindow = portal_shell_view_GetWindow,
++    .ContextSensitiveHelp = portal_shell_view_ContextSensitiveHelp,
++    .TranslateAccelerator = portal_shell_view_TranslateAccelerator,
++    .EnableModeless = portal_shell_view_EnableModeless,
++    .UIActivate = portal_shell_view_UIActivate,
++    .Refresh = portal_shell_view_Refresh,
++    .CreateViewWindow = portal_shell_view_CreateViewWindow,
++    .DestroyViewWindow = portal_shell_view_DestroyViewWindow,
++    .GetCurrentInfo = portal_shell_view_GetCurrentInfo,
++    .AddPropertySheetPages = portal_shell_view_AddPropertySheetPages,
++    .SaveViewState = portal_shell_view_SaveViewState,
++    .SelectItem = portal_shell_view_SelectItem,
++    .GetItemObject = portal_shell_view_GetItemObject,
 +};
 +
 +static HRESULT WINAPI portal_folder_view_QueryInterface(IFolderView2 *iface,
@@ -178,6 +337,119 @@ index eea1bdac3aa..f167bb12e61 100644
 +    return IFileDialog2_Release(&This->IFileDialog2_iface);
 +}
 +
++static HRESULT WINAPI portal_folder_view_GetCurrentViewMode(IFolderView2 *iface, UINT *mode)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_SetCurrentViewMode(IFolderView2 *iface, UINT mode)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_GetFolder(IFolderView2 *iface, REFIID riid, void **ppv)
++{
++    if (ppv) *ppv = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_Item(IFolderView2 *iface, int index, PITEMID_CHILD *ppidl)
++{
++    if (ppidl) *ppidl = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_ItemCount(IFolderView2 *iface, UINT flags, int *items)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_Items(IFolderView2 *iface, UINT flags, REFIID riid, void **ppv)
++{
++    if (ppv) *ppv = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_GetSelectionMarkedItem(IFolderView2 *iface, int *item)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_GetFocusedItem(IFolderView2 *iface, int *item)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_GetItemPosition(IFolderView2 *iface, PCUITEMID_CHILD pidl, POINT *ppt)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_GetSpacing(IFolderView2 *iface, POINT *pt)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_GetDefaultSpacing(IFolderView2 *iface, POINT *pt)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_GetAutoArrange(IFolderView2 *iface)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_SelectItem(IFolderView2 *iface, int item, DWORD flags)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_SelectAndPositionItems(IFolderView2 *iface, UINT cidl,
++                                                                PCUITEMID_CHILD_ARRAY apidl, POINT *apt, DWORD flags)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_SetGroupBy(IFolderView2 *iface, REFPROPERTYKEY key, BOOL ascending)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_GetGroupBy(IFolderView2 *iface, PROPERTYKEY *pkey, BOOL *ascending)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_SetViewProperty(IFolderView2 *iface, PCUITEMID_CHILD pidl,
++                                                         REFPROPERTYKEY propkey, REFPROPVARIANT propvar)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_GetViewProperty(IFolderView2 *iface, PCUITEMID_CHILD pidl,
++                                                         REFPROPERTYKEY propkey, PROPVARIANT *propvar)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_SetTileViewProperties(IFolderView2 *iface, PCUITEMID_CHILD pidl,
++                                                               LPCWSTR prop_list)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_SetExtendedTileViewProperties(IFolderView2 *iface, PCUITEMID_CHILD pidl,
++                                                                       LPCWSTR prop_list)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_SetText(IFolderView2 *iface, FVTEXTTYPE type, LPCWSTR text)
++{
++    return E_NOTIMPL;
++}
++
 +static HRESULT WINAPI portal_folder_view_SetCurrentFolderFlags(IFolderView2 *iface,
 +                                                                DWORD mask, DWORD flags)
 +{
@@ -191,6 +463,37 @@ index eea1bdac3aa..f167bb12e61 100644
 +    if (!flags) return E_POINTER;
 +    *flags = 0;
 +    return S_OK;
++}
++
++static HRESULT WINAPI portal_folder_view_GetSortColumnCount(IFolderView2 *iface, int *columns)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_SetSortColumns(IFolderView2 *iface, const SORTCOLUMN *columns, int count)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_GetSortColumns(IFolderView2 *iface, SORTCOLUMN *columns, int count)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_GetItem(IFolderView2 *iface, int item, REFIID riid, void **ppv)
++{
++    if (ppv) *ppv = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_GetVisibleItem(IFolderView2 *iface, int start, BOOL previous, int *item)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_GetSelectedItem(IFolderView2 *iface, int start, int *item)
++{
++    return E_NOTIMPL;
 +}
 +
 +static HRESULT WINAPI portal_folder_view_GetSelection(IFolderView2 *iface,
@@ -209,19 +512,100 @@ index eea1bdac3aa..f167bb12e61 100644
 +    return S_OK;
 +}
 +
++static HRESULT WINAPI portal_folder_view_GetSelectionState(IFolderView2 *iface, PCUITEMID_CHILD pidl, DWORD *flags)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_InvokeVerbOnSelection(IFolderView2 *iface, LPCSTR verb)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_SetViewModeAndIconSize(IFolderView2 *iface, FOLDERVIEWMODE mode, int size)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_GetViewModeAndIconSize(IFolderView2 *iface, FOLDERVIEWMODE *mode, int *size)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_SetGroupSubsetCount(IFolderView2 *iface, UINT visible_rows)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_GetGroupSubsetCount(IFolderView2 *iface, UINT *visible_rows)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_SetRedraw(IFolderView2 *iface, BOOL redraw)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_IsMoveInSameFolder(IFolderView2 *iface)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI portal_folder_view_DoRename(IFolderView2 *iface)
++{
++    return E_NOTIMPL;
++}
++
 +static const IFolderView2Vtbl portal_folder_view_vtbl = {
 +    .QueryInterface = portal_folder_view_QueryInterface,
 +    .AddRef = portal_folder_view_AddRef,
 +    .Release = portal_folder_view_Release,
++    .GetCurrentViewMode = portal_folder_view_GetCurrentViewMode,
++    .SetCurrentViewMode = portal_folder_view_SetCurrentViewMode,
++    .GetFolder = portal_folder_view_GetFolder,
++    .Item = portal_folder_view_Item,
++    .ItemCount = portal_folder_view_ItemCount,
++    .Items = portal_folder_view_Items,
++    .GetSelectionMarkedItem = portal_folder_view_GetSelectionMarkedItem,
++    .GetFocusedItem = portal_folder_view_GetFocusedItem,
++    .GetItemPosition = portal_folder_view_GetItemPosition,
++    .GetSpacing = portal_folder_view_GetSpacing,
++    .GetDefaultSpacing = portal_folder_view_GetDefaultSpacing,
++    .GetAutoArrange = portal_folder_view_GetAutoArrange,
++    .SelectItem = portal_folder_view_SelectItem,
++    .SelectAndPositionItems = portal_folder_view_SelectAndPositionItems,
++    .SetGroupBy = portal_folder_view_SetGroupBy,
++    .GetGroupBy = portal_folder_view_GetGroupBy,
++    .SetViewProperty = portal_folder_view_SetViewProperty,
++    .GetViewProperty = portal_folder_view_GetViewProperty,
++    .SetTileViewProperties = portal_folder_view_SetTileViewProperties,
++    .SetExtendedTileViewProperties = portal_folder_view_SetExtendedTileViewProperties,
++    .SetText = portal_folder_view_SetText,
 +    .SetCurrentFolderFlags = portal_folder_view_SetCurrentFolderFlags,
 +    .GetCurrentFolderFlags = portal_folder_view_GetCurrentFolderFlags,
++    .GetSortColumnCount = portal_folder_view_GetSortColumnCount,
++    .SetSortColumns = portal_folder_view_SetSortColumns,
++    .GetSortColumns = portal_folder_view_GetSortColumns,
++    .GetItem = portal_folder_view_GetItem,
++    .GetVisibleItem = portal_folder_view_GetVisibleItem,
++    .GetSelectedItem = portal_folder_view_GetSelectedItem,
 +    .GetSelection = portal_folder_view_GetSelection,
++    .GetSelectionState = portal_folder_view_GetSelectionState,
++    .InvokeVerbOnSelection = portal_folder_view_InvokeVerbOnSelection,
++    .SetViewModeAndIconSize = portal_folder_view_SetViewModeAndIconSize,
++    .GetViewModeAndIconSize = portal_folder_view_GetViewModeAndIconSize,
++    .SetGroupSubsetCount = portal_folder_view_SetGroupSubsetCount,
++    .GetGroupSubsetCount = portal_folder_view_GetGroupSubsetCount,
++    .SetRedraw = portal_folder_view_SetRedraw,
++    .IsMoveInSameFolder = portal_folder_view_IsMoveInSameFolder,
++    .DoRename = portal_folder_view_DoRename,
 +};
 +
  /**************************************************************************
   * IServiceProvider implementation
   */
-@@ -4330,7 +4515,9 @@ static HRESULT WINAPI IServiceProvider_fnQueryService(IServiceProvider *iface,
+@@ -4330,7 +4899,9 @@ static HRESULT WINAPI IServiceProvider_fnQueryService(IServiceProvider *iface,
  
      *ppv = NULL;
      if(IsEqualGUID(guidService, &SID_STopLevelBrowser) && This->peb)
@@ -231,7 +615,7 @@ index eea1bdac3aa..f167bb12e61 100644
      else if(IsEqualGUID(guidService, &SID_SExplorerBrowserFrame))
          hr = IFileDialog2_QueryInterface(&This->IFileDialog2_iface, riid, ppv);
      else
-@@ -5511,6 +5698,9 @@ static HRESULT FileDialog_constructor(IUnknown *pUnkOuter, REFIID riid, void **p
+@@ -5511,6 +6082,9 @@ static HRESULT FileDialog_constructor(IUnknown *pUnkOuter, REFIID riid, void **p
      fdimpl->ICommDlgBrowser3_iface.lpVtbl = &vt_ICommDlgBrowser3;
      fdimpl->IOleWindow_iface.lpVtbl = &vt_IOleWindow;
      fdimpl->IFileDialogCustomize_iface.lpVtbl = &vt_IFileDialogCustomize;

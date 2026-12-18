@@ -97,25 +97,60 @@ rotate_log() {
     fi
 }
 
+write_atomic_file() {
+    local target_file="$1"
+    local content="$2"
+    local target_dir="${target_file%/*}"
+    local temp_file=''
+    local mv_bin=''
+
+    if [[ "${target_dir}" == "${target_file}" ]]; then
+        target_dir='.'
+    fi
+    if [[ ! -d "${target_dir}" ]]; then
+        mkdir -p -- "${target_dir}"
+    fi
+    if mv_bin="$(command -v mv 2>/dev/null || true)" && [[ -z "${mv_bin}" ]]; then
+        if [[ -x /usr/bin/mv ]]; then
+            mv_bin='/usr/bin/mv'
+        elif [[ -x /bin/mv ]]; then
+            mv_bin='/bin/mv'
+        fi
+    fi
+    if [[ -z "${mv_bin}" ]]; then
+        printf '%s' "${content}" > "${target_file}"
+        return 0
+    fi
+    if command -v mktemp >/dev/null 2>&1; then
+        temp_file="$(mktemp "${target_dir}/.${target_file##*/}.tmp.XXXXXX")"
+    else
+        temp_file="${target_dir}/.${target_file##*/}.tmp.$$.${RANDOM}"
+    fi
+    printf '%s' "${content}" > "${temp_file}"
+    "${mv_bin}" -f -- "${temp_file}" "${target_file}"
+}
+
 write_status() {
     local status_file="$1"
     local stage="$2"
     local detail="${3:-}"
+    local payload=''
 
-    {
-        printf 'updated_at=%s\n' "$(date --iso-8601=seconds)"
-        printf 'stage=%s\n' "${stage}"
-        printf 'detail=%s\n' "${detail}"
-    } > "${status_file}"
+    printf -v payload 'updated_at=%s\nstage=%s\ndetail=%s\n' \
+        "$(date --iso-8601=seconds)" "${stage}" "${detail}"
+    write_atomic_file "${status_file}" "${payload}"
 }
 
 load_desktop_environment() {
-    local variable value
+    local variable value env_dump=''
 
     for variable in DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS; do
         [[ -n "${!variable:-}" ]] && continue
-        value="$(systemctl --user show-environment 2>/dev/null | \
-            sed -n "s/^${variable}=//p" | head -n 1 || true)"
+        if [[ -z "${env_dump}" ]]; then
+            env_dump="$(systemctl --user show-environment 2>/dev/null || true)"
+            [[ -n "${env_dump}" ]] || return 0
+        fi
+        value="$(sed -n "s/^${variable}=//p" <<< "${env_dump}" | head -n 1 || true)"
         [[ -n "${value}" ]] && export "${variable}=${value}"
     done
 }
@@ -238,6 +273,7 @@ flatpak_wine_scaled() {
         # wineserver.  Mixing a Wine 11 reg.exe process into this prefix can
         # load a different user-driver ABI before WeCom starts.
         flatpak_wine sh -c '
+            set -e
             /app/share/wecom-deepin/migrate-prefix-to-wine10.sh
             /app/bin/deepin-wine reg.exe add "HKCU\Control Panel\Desktop" \
                 /v LogPixels /t REG_DWORD /d "$1" /f >/dev/null
@@ -248,6 +284,7 @@ flatpak_wine_scaled() {
     fi
 
     flatpak_wine sh -c '
+        set -e
         wine reg.exe add "HKCU\Control Panel\Desktop" \
             /v LogPixels /t REG_DWORD /d "$1" /f >/dev/null
         shift

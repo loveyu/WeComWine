@@ -36,7 +36,7 @@ diff --git a/dlls/riched20/editor.c b/dlls/riched20/editor.c
 index b29f361069e..35667c1675a 100644
 --- a/dlls/riched20/editor.c
 +++ b/dlls/riched20/editor.c
-@@ -1119,11 +1119,14 @@ static HRESULT insert_static_object(ME_TextEditor *editor, HENHMETAFILE hemf, HB
+@@ -1119,11 +1119,15 @@ static HRESULT insert_static_object(ME_TextEditor *editor, HENHMETAFILE hemf, HB
    LPOLECLIENTSITE     lpClientSite = NULL;
    LPDATAOBJECT        lpDataObject = NULL;
    LPOLECACHE          lpOleCache = NULL;
@@ -48,10 +48,11 @@ index b29f361069e..35667c1675a 100644
 +  LPOLESTR            user_type = NULL;
    HRESULT             hr = E_FAIL;
 +  HRESULT             storage_hr;
++  BOOL                medium_owned = TRUE;
    DWORD               conn;
  
    if (hemf)
-@@ -1147,17 +1150,53 @@ static HRESULT insert_static_object(ME_TextEditor *editor, HENHMETAFILE hemf, HB
+@@ -1147,17 +1151,54 @@ static HRESULT insert_static_object(ME_TextEditor *editor, HENHMETAFILE hemf, HB
    fm.lindex = -1;
    fm.tymed = stgm.tymed;
  
@@ -92,6 +93,7 @@ index b29f361069e..35667c1675a 100644
 +    if (FAILED(hr)) goto done;
 +    hr = IDataObject_SetData(lpDataObject, &fm, &stgm, TRUE);
 +    if (FAILED(hr)) goto done;
++    medium_owned = FALSE;
 +
 +    if (lpStorage)
 +    {
@@ -110,13 +112,14 @@ index b29f361069e..35667c1675a 100644
      reobject.cbStruct = sizeof(reobject);
      reobject.cp = REO_CP_SELECTION;
      reobject.clsid = clsid;
-@@ -1171,12 +1210,16 @@ static HRESULT insert_static_object(ME_TextEditor *editor, HENHMETAFILE hemf, HB
+@@ -1171,12 +1212,17 @@ static HRESULT insert_static_object(ME_TextEditor *editor, HENHMETAFILE hemf, HB
  
      hr = editor_insert_oleobj(editor, &reobject);
    }
  
 +done:
 +  TRACE("static picture insertion returned %#lx storage %p\n", hr, lpStorage);
++  if (medium_owned)   ReleaseStgMedium(&stgm);
    if (lpObject)       IOleObject_Release(lpObject);
    if (lpClientSite)   IOleClientSite_Release(lpClientSite);
    if (lpStorage)      IStorage_Release(lpStorage);
@@ -126,6 +129,15 @@ index b29f361069e..35667c1675a 100644
 +  CoTaskMemFree(user_type);
  
    return hr;
+ }
+@@ -2288,8 +2334,6 @@ static HRESULT paste_emf(ME_TextEditor *editor, FORMATETC *fmt, STGMEDIUM *med)
+         ME_CommitUndo( editor );
+         ME_UpdateRepaint( editor, FALSE );
+     }
+-    else
+-        ReleaseStgMedium( med );
+ 
+     return hr;
  }
 -- 
 2.51.0

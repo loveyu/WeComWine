@@ -18,6 +18,11 @@ mkdir -p "${CACHE_ROOT}"
 exec 9> "${CACHE_ROOT}/wecom-app.lock"
 flock -n 9 || exit 75
 APP_DIR="$(mktemp -d "${CACHE_ROOT}/wecom-app.XXXXXX")"
+bundle_tmp=''
+cleanup() {
+    rm -rf -- "${APP_DIR}" "${bundle_tmp}"
+}
+trap cleanup EXIT
 cp -a --reflink=auto "${SOURCE_DIR}/files" "${APP_DIR}/files"
 cp -a "${SOURCE_DIR}/metadata" "${APP_DIR}/metadata"
 # 已安装部署可能仍带旧菜单词，重建应用层时使用当前源码中的启动文件。
@@ -44,8 +49,11 @@ app_commit="$(flatpak info --user --show-commit "${APP_ID}//${APP_BRANCH}")"
 artifact_dir="${PROJECT_DIR}/artifacts/deepin-private"
 mkdir -p "${artifact_dir}"
 bundle="${artifact_dir}/${APP_ID}-host-integration-${app_commit:0:12}-x86_64.flatpak"
+bundle_tmp="${bundle}.tmp.$$"
 flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
-    "${LOCAL_REPO}" "${bundle}" "${APP_ID}" "${APP_BRANCH}"
+    "${LOCAL_REPO}" "${bundle_tmp}" "${APP_ID}" "${APP_BRANCH}"
+mv -f -- "${bundle_tmp}" "${bundle}"
+bundle_tmp=''
 sha256sum "${bundle}" > "${bundle}.sha256"
 printf '已安装企业微信应用层；正在运行的实例会在下次启动使用共享基础包。\n'
 printf '带宿主集成的 Flatpak：%s\n' "${bundle}"

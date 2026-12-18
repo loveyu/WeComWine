@@ -35,7 +35,7 @@ if grep -Fq '/app/deepin-wine10-stable/lib/wine/i386-unix/' "${BUILD_SCRIPT}"; t
     exit 1
 fi
 
-if rg -n 'wechat-devtools-wine-flatpak|alipay-devtools-wine-flatpak' \
+if grep -En 'wechat-devtools-wine-flatpak|alipay-devtools-wine-flatpak' \
     "${BUILD_SCRIPT}" "${PORTAL_BUILD_SCRIPT}"; then
     printf '企业微信构建脚本不得引用两个 Wine 11 开发者工具仓库。\n' >&2
     exit 1

@@ -74,10 +74,18 @@ if [[ -f "${engine_marker}" ]] && \
    [[ -d "${wine10_backup_dir}/syswow64" ]] && \
    [[ -f "${wine10_backup_dir}/wine-engine" ]]; then
     /app/deepin-wine10-stable/bin/wineserver -k >/dev/null 2>&1 || true
+    restore_s32="${windows_dir}/system32.restore.$$"
+    restore_s64="${windows_dir}/syswow64.restore.$$"
+    rm -rf -- "${restore_s32}" "${restore_s64}"
+    trap 'rm -rf -- "${restore_s32}" "${restore_s64}"' EXIT
+    cp -a "${wine10_backup_dir}/system32" "${restore_s32}"
+    cp -a "${wine10_backup_dir}/syswow64" "${restore_s64}"
     rm -rf -- "${windows_dir}/system32" "${windows_dir}/syswow64"
-    cp -a "${wine10_backup_dir}/system32" "${windows_dir}/system32"
-    cp -a "${wine10_backup_dir}/syswow64" "${windows_dir}/syswow64"
-    cp -a "${wine10_backup_dir}/wine-engine" "${engine_marker}"
+    mv -T "${restore_s32}" "${windows_dir}/system32"
+    mv -T "${restore_s64}" "${windows_dir}/syswow64"
+    cp -a "${wine10_backup_dir}/wine-engine" "${engine_marker}.tmp.$$"
+    mv -f -- "${engine_marker}.tmp.$$" "${engine_marker}"
+    trap - EXIT
     remove_legacy_renderer_override
     printf '企业微信前缀已恢复到 %s。\n' "${engine_version}"
     exit 0
@@ -103,16 +111,27 @@ if [[ -e "${windows_dir}/system32.deepin-10.14-backup" ||
     exit 73
 fi
 
-install -d "${backup_dir}"
+# 备份注册表和系统目录前先停止 wineserver，避免拷贝到未落盘的注册表。
+/app/deepin-wine10-stable/bin/wineserver -k >/dev/null 2>&1 || true
+/app/bin/wineserver -k >/dev/null 2>&1 || true
+
+backup_tmp="${backup_dir}.tmp.$$"
+s32_tmp="${windows_dir}/system32.deepin-10.14-backup.tmp.$$"
+s64_tmp="${windows_dir}/syswow64.deepin-10.14-backup.tmp.$$"
+rm -rf -- "${backup_tmp}" "${s32_tmp}" "${s64_tmp}"
+trap 'rm -rf -- "${backup_tmp}" "${s32_tmp}" "${s64_tmp}"' EXIT
+install -d "${backup_tmp}"
 for registry_file in system.reg user.reg userdef.reg; do
     if [[ -f "${WINEPREFIX}/${registry_file}" ]]; then
-        cp -a "${WINEPREFIX}/${registry_file}" "${backup_dir}/${registry_file}"
+        cp -a "${WINEPREFIX}/${registry_file}" "${backup_tmp}/${registry_file}"
     fi
 done
-cp -a "${windows_dir}/system32" \
-    "${windows_dir}/system32.deepin-10.14-backup"
-cp -a "${windows_dir}/syswow64" \
-    "${windows_dir}/syswow64.deepin-10.14-backup"
+cp -a "${windows_dir}/system32" "${s32_tmp}"
+cp -a "${windows_dir}/syswow64" "${s64_tmp}"
+mv -T "${backup_tmp}" "${backup_dir}"
+mv -T "${s32_tmp}" "${windows_dir}/system32.deepin-10.14-backup"
+mv -T "${s64_tmp}" "${windows_dir}/syswow64.deepin-10.14-backup"
+trap - EXIT
 
 rollback_migration() {
     local registry_file=''
@@ -158,7 +177,8 @@ remove_legacy_renderer_override
 
 rm -f "${windows_dir}/system32/winedbg.exe" \
     "${windows_dir}/syswow64/winedbg.exe"
-printf '%s\n' "${engine_version}" > "${engine_marker}"
+printf '%s\n' "${engine_version}" > "${engine_marker}.tmp.$$"
+mv -f -- "${engine_marker}.tmp.$$" "${engine_marker}"
 rm -rf -- "${backup_dir}"
 trap - ERR
 

@@ -2,9 +2,11 @@
 
 set -u
 
+set +e
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "${SCRIPT_DIR}/common.sh"
-load_desktop_environment
+set +e
+load_desktop_environment || true
 
 printf '== systemd ==\n'
 systemctl --user --no-pager --full status \
@@ -82,10 +84,11 @@ else
     printf 'verified=missing\n'
 fi
 
-scale_factor="$(detect_system_scale_factor)"
+scale_factor="$(detect_system_scale_factor 2>/dev/null || printf invalid)"
+wine_dpi="$(scale_factor_to_wine_dpi "${scale_factor}" 2>/dev/null || printf invalid)"
 printf '\n== scale ==\n'
 printf 'system_scale=%s\n' "${scale_factor}"
-printf 'wine_dpi=%s\n' "$(scale_factor_to_wine_dpi "${scale_factor}")"
+printf 'wine_dpi=%s\n' "${wine_dpi}"
 
 printf '\n== state ==\n'
 for status_file in "${STATE_DIR}"/*.status; do

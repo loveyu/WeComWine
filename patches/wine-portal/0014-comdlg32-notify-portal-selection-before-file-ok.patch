@@ -48,7 +48,7 @@ index dbe97b8f3e8..5bd8ca6d3c2 100644
 +
  static HRESULT try_portal_itemdlg(FileDialogImpl *This, HWND hwndOwner)
  {
-     struct portal_open_file_params open_params = {0};
+     struct portal_open_file_params *open_params = NULL;
 @@ -2940,6 +2959,7 @@ static HRESULT try_portal_itemdlg(FileDialogImpl *This, HWND hwndOwner)
                      const WCHAR *title = file_part_from_path(single_paths[0]);
                      set_file_name(This, (title && *title) ? title : single_paths[0]);
@@ -74,9 +74,9 @@ index dbe97b8f3e8..5bd8ca6d3c2 100644
                      }
                  }
 @@ -3158,6 +3180,7 @@ static HRESULT try_portal_itemdlg(FileDialogImpl *This, HWND hwndOwner)
-             set_file_name(This, save_params.result_path);
-             set_result_folder(This, save_params.result_path);
-             cache_portal_result(This, save_params.result_path);
+             set_file_name(This, save_params->result_path);
+             set_result_folder(This, save_params->result_path);
+             cache_portal_result(This, save_params->result_path);
 +            notify_portal_selection(This);
              /* Fire OnFileOk so apps see the choice immediately */
              hr = events_OnFileOk(This);

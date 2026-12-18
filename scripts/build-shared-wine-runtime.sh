@@ -38,6 +38,15 @@ WECOM_DEEPIN_WINE10_PORTAL_BUILD="${portal_build}" \
     "${SCRIPT_DIR}/build-deepin-wine10-portal.sh"
 
 APP_DIR="$(mktemp -d "${CACHE_ROOT}/runtime.XXXXXX")"
+build_succeeded=0
+latest_tmp=''
+cleanup() {
+    rm -f -- "${latest_tmp}"
+    if (( build_succeeded == 0 )); then
+        rm -rf -- "${APP_DIR}"
+    fi
+}
+trap cleanup EXIT
 FILES="${APP_DIR}/files"
 mkdir -p "${FILES}/share/shared-wine"
 PAYLOAD_LIST="${FILES}/share/shared-wine/payload.list"
@@ -105,5 +114,17 @@ if [[ "${SHARED_WINE_SKIP_INSTALL:-0}" != 1 ]]; then
     flatpak install --user --noninteractive -y --reinstall --no-deps --no-related \
         "${REMOTE_NAME}" "runtime/${RUNTIME_REF}"
 fi
-printf '%s\n' "${APP_DIR}" > "${CACHE_ROOT}/latest-build"
+previous_build=''
+if [[ -f "${CACHE_ROOT}/latest-build" ]]; then
+    previous_build="$(<"${CACHE_ROOT}/latest-build")"
+fi
+latest_tmp="$(mktemp "${CACHE_ROOT}/.latest-build.tmp.XXXXXX")"
+printf '%s\n' "${APP_DIR}" > "${latest_tmp}"
+mv -f -- "${latest_tmp}" "${CACHE_ROOT}/latest-build"
+latest_tmp=''
+build_succeeded=1
+if [[ -n "${previous_build}" && "${previous_build}" != "${APP_DIR}" && \
+      "${previous_build}" == "${CACHE_ROOT}/runtime."* && -d "${previous_build}" ]]; then
+    rm -rf -- "${previous_build}"
+fi
 printf '已构建共享 Wine 基础包：%s\n' "${RUNTIME_REF}"

@@ -3,6 +3,8 @@ Description=Manage WeCom host helpers and remove integration after Flatpak unins
 Wants=wecom-flatpak-poc-window-integration.service
 After=graphical-session.target wecom-flatpak-poc-window-integration.service
 PartOf=graphical-session.target
+StartLimitIntervalSec=60s
+StartLimitBurst=5
 
 [Service]
 Type=simple

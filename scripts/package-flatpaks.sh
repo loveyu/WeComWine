@@ -30,16 +30,23 @@ OUTPUT_DIR="$(cd -- "${OUTPUT_DIR}" && pwd -P)"
 main_bundle="${OUTPUT_DIR}/${PORTAL_FLATPAK_APP}-${VERSION}-x86_64.flatpak"
 richedit_bundle="${OUTPUT_DIR}/${RICHEDIT_EXTENSION_ID}-${VERSION}-x86_64.flatpak"
 checksums_file="${OUTPUT_DIR}/SHA256SUMS"
+main_tmp="${main_bundle}.tmp.$$"
+richedit_tmp="${richedit_bundle}.tmp.$$"
+checksums_tmp="${checksums_file}.tmp.$$"
 
-rm -f -- "${main_bundle}" "${richedit_bundle}" "${checksums_file}"
+cleanup() {
+    rm -f -- "${main_tmp}" "${richedit_tmp}" "${checksums_tmp}"
+}
+trap cleanup EXIT
+
 flatpak build-bundle \
     --runtime-repo="${RUNTIME_REPO_URL}" \
-    "${MAIN_REPO}" "${main_bundle}" \
+    "${MAIN_REPO}" "${main_tmp}" \
     "${PORTAL_FLATPAK_APP}" "${PORTAL_FLATPAK_BRANCH}"
 
 if [[ -n "${RICHEDIT_DLL}" ]]; then
     "${SCRIPT_DIR}/package-richedit-extension.sh" \
-        "${RICHEDIT_DLL}" "${richedit_bundle}"
+        "${RICHEDIT_DLL}" "${richedit_tmp}"
 elif [[ "${REQUIRE_RICHEDIT}" == "1" ]]; then
     printf '要求生成 RichEdit 扩展，但未设置 WECOM_RICHEDIT_DLL。\n' >&2
     exit 64
@@ -47,13 +54,21 @@ else
     printf '未提供 WECOM_RICHEDIT_DLL，仅生成主 Flatpak。\n'
 fi
 
+mv -f -- "${main_tmp}" "${main_bundle}"
+if [[ -f "${richedit_tmp}" ]]; then
+    mv -f -- "${richedit_tmp}" "${richedit_bundle}"
+else
+    rm -f -- "${richedit_bundle}"
+fi
+
 (
     cd -- "${OUTPUT_DIR}"
-    sha256sum "$(basename -- "${main_bundle}")" > "${checksums_file}"
+    sha256sum "$(basename -- "${main_bundle}")" > "${checksums_tmp}"
     if [[ -f "${richedit_bundle}" ]]; then
-        sha256sum "$(basename -- "${richedit_bundle}")" >> "${checksums_file}"
+        sha256sum "$(basename -- "${richedit_bundle}")" >> "${checksums_tmp}"
     fi
 )
+mv -f -- "${checksums_tmp}" "${checksums_file}"
 
 printf 'Flatpak 制品目录：%s\n' "${OUTPUT_DIR}"
 ls -lh "${OUTPUT_DIR}"/*.flatpak "${checksums_file}"

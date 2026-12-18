@@ -113,11 +113,17 @@ download_verified() {
     if [[ -n "${referer}" ]]; then
         curl_args+=(--referer "${referer}")
     fi
-    curl --fail --location --retry 10 --retry-all-errors --retry-delay 5 \
+    if ! curl --fail --location --retry 10 --retry-all-errors --retry-delay 5 \
         --connect-timeout 30 "${curl_args[@]}" \
-        --output "${partial_file}" "${url}"
-    printf '%s  %s\n' "${expected_sha256}" "${partial_file}" | sha256sum --check -
-    mv "${partial_file}" "${output}"
+        --output "${partial_file}" "${url}"; then
+        rm -f -- "${partial_file}"
+        return 65
+    fi
+    if ! printf '%s  %s\n' "${expected_sha256}" "${partial_file}" | sha256sum --check -; then
+        rm -f -- "${partial_file}"
+        return 65
+    fi
+    mv -f -- "${partial_file}" "${output}"
 }
 
 for required_command in 7z curl dpkg-deb flatpak python3 sha256sum; do
@@ -206,6 +212,11 @@ for portal_explorer_file in "${!portal_explorer_files[@]}"; do
 done
 
 install -d "${CACHE_ROOT}" "$(dirname -- "${BUILD_ROOT}")"
+exec 9> "${CACHE_ROOT}/deepin-build.lock"
+flock -n 9 || {
+    printf '另一个 Deepin Flatpak 构建正在运行：%s\n' "${CACHE_ROOT}/deepin-build.lock" >&2
+    exit 75
+}
 download_verified "${ENGINE_URL}" "${ENGINE_DEB}" "${ENGINE_SHA256}"
 download_verified "${HELPER_URL}" "${HELPER_DEB}" "${HELPER_SHA256}" \
     "https://pro-store-packages.uniontech.com/"
@@ -245,7 +256,11 @@ for runtime_ref in \
 done
 
 extract_root="$(mktemp -d "${BUILD_ROOT}.extract.XXXXXX")"
-trap 'rm -rf -- "${extract_root}"' EXIT
+export_app_dir=''
+cleanup_build_dirs() {
+    rm -rf -- "${extract_root}" "${export_app_dir}"
+}
+trap cleanup_build_dirs EXIT
 engine_extract="${extract_root}/engine"
 helper_extract="${extract_root}/helper"
 adapter_extract="${extract_root}/adapter"
@@ -467,6 +482,9 @@ flatpak build \
         for arch in x86_64 i386; do
             build_arch=build64
             [[ "${arch}" != i386 ]] || build_arch=build32
+            install -m 0644 \
+                "/run/wine10-portal-build/${build_arch}/dlls/shell32/${arch}-windows/shell32.dll" \
+                "/app/deepin-wine10-stable/lib/wine/${arch}-windows/shell32.dll"
             for dll_root in /app/deepin-wine10-stable/lib/wine \
                 /app/share/wecom-deepin/adapter/dlls; do
                 install -m 0644 \
@@ -647,7 +665,7 @@ if [[ "${SKIP_INSTALL}" != "1" ]]; then
         "${REMOTE_NAME}" "${APP_ID}//${APP_BRANCH}"
 fi
 
-flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
+flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
     "${LOCAL_REPO}" "${BUNDLE_FILE}" "${APP_ID}" "${APP_BRANCH}"
 sha256sum "${BUNDLE_FILE}" > "${BUNDLE_FILE}.sha256"
 

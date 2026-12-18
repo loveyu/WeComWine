@@ -28,12 +28,21 @@ check:
 	@if command -v appstreamcli >/dev/null 2>&1; then \
 		appstreamcli validate --no-net flatpak/io.github.loveyu.WeComWine.Deepin.metainfo.xml; \
 	fi
-	@tmp_catalog="$$(mktemp --suffix=.xml.gz)"; \
+	@set -euo pipefail; \
+	tmp_catalog="$$(mktemp --suffix=.xml.gz)"; \
 	trap 'rm -f -- "$$tmp_catalog"' EXIT; \
 	python3 scripts/generate-appstream-catalog.py \
 		flatpak/io.github.loveyu.WeComWine.Deepin.metainfo.xml "$$tmp_catalog"; \
 	if command -v appstreamcli >/dev/null 2>&1; then \
 		appstreamcli validate --no-net "$$tmp_catalog"; \
+	fi
+	@if command -v i686-w64-mingw32-gcc >/dev/null 2>&1; then \
+		set -euo pipefail; \
+		tmp_dir="$$(mktemp -d)"; \
+		trap 'rm -rf -- "$$tmp_dir"' EXIT; \
+		i686-w64-mingw32-gcc -municode -O2 -Wall -o "$$tmp_dir/clipboard-smoke.exe" tests/clipboard-smoke.c -lole32 -lgdi32; \
+		i686-w64-mingw32-gcc -municode -O2 -Wall -o "$$tmp_dir/richedit-image-paste-smoke.exe" tests/richedit-image-paste-smoke.c -lole32 -lgdi32 -luuid; \
+		i686-w64-mingw32-gcc -O2 -Wall -o "$$tmp_dir/inspect-wecom-shadow.exe" scripts/inspect-wecom-shadow.c -luser32; \
 	fi
 	@python3 -c 'from pathlib import Path; [compile(path.read_text(), str(path), "exec") for path in Path("scripts").glob("*.py")]'
 	@test "$$(find patches/wine-portal -maxdepth 1 -type f -name '*.patch' | wc -l)" -eq 17

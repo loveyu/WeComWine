@@ -57,9 +57,18 @@ require_command() {
 preserve_path() {
     local path="$1"
     local suffix="${2:-incomplete}"
+    local stale_paths=()
+    local index=0
 
     if [[ -e "${path}" ]]; then
         mv "${path}" "${path}.${suffix}.$(date +%Y%m%d%H%M%S)"
+        # 仅保留最新 1 份历史现场，避免反复重编堆积数 GB 残留目录。
+        mapfile -t stale_paths < <(compgen -G "${path}.${suffix}.*" | sort || true)
+        if (( ${#stale_paths[@]} > 1 )); then
+            for (( index = 0; index < ${#stale_paths[@]} - 1; index++ )); do
+                rm -rf -- "${stale_paths[index]}"
+            done
+        fi
     fi
 }
 
@@ -139,6 +148,13 @@ on_error() {
         "$(date --iso-8601=seconds)" "${exit_code}" "${line_number}"
     exit "${exit_code}"
 }
+prepare_dir=''
+cleanup_prepare() {
+    if [[ -n "${prepare_dir}" && -d "${prepare_dir}" ]]; then
+        rm -rf -- "${prepare_dir}"
+    fi
+}
+trap cleanup_prepare EXIT
 trap on_error ERR
 
 printf '%s Wine 10 Portal build start\n' "$(date --iso-8601=seconds)"
@@ -183,6 +199,7 @@ if [[ ! -f "${SOURCE_DIR}/.portal-patched" ]] || \
     done
     printf '%s\n' "${patch_signature}" > "${prepare_dir}/.portal-patched"
     mv "${prepare_dir}" "${SOURCE_DIR}"
+    prepare_dir=''
 fi
 
 output_paths=(

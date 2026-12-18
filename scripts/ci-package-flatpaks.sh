@@ -29,6 +29,10 @@ BUILD_JOBS="${BUILD_JOBS:-4}" "${SCRIPT_DIR}/build-portal-wine.sh"
 make dist SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
 
 version="$(tr -d '[:space:]' < "${PROJECT_DIR}/VERSION")"
+if [[ ! "${version}" =~ ^[0-9A-Za-z._+-]+$ ]]; then
+    printf 'VERSION 包含非法字符：%s\n' "${version}" >&2
+    exit 65
+fi
 source_archive="${PROJECT_DIR}/dist/wecom-wine-flatpak-${version}.tar.gz"
 release_installer="${WECOM_FLATPAK_OUTPUT_DIR}/install-wecomwine-${version}.sh"
 release_checksums="${WECOM_FLATPAK_OUTPUT_DIR}/RELEASE_SHA256SUMS"

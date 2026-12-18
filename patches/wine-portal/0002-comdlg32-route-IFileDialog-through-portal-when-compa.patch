@@ -138,7 +138,7 @@ index 830d88b..241f160 100644
      if (str && wcspbrk(str, L"*?"))
          set_current_filter(This, str);
  
-@@ -2519,13 +2581,627 @@ static ULONG WINAPI IFileDialog2_fnRelease(IFileDialog2 *iface)
+@@ -2519,13 +2581,641 @@ static ULONG WINAPI IFileDialog2_fnRelease(IFileDialog2 *iface)
      return ref;
  }
  
@@ -286,8 +286,13 @@ index 830d88b..241f160 100644
 +	}
 +
 +	WideCharToMultiByte(CP_UTF8, 0, wstr, -1, tmp, len, NULL, NULL);
-+	memcpy(dst, tmp, dst_len - 1);
-+	dst[dst_len - 1] = 0;
++	{
++		size_t copy_len = dst_len - 1;
++		while (copy_len > 0 && ((unsigned char)tmp[copy_len] & 0xc0) == 0x80)
++			copy_len--;
++		memcpy(dst, tmp, copy_len);
++		dst[copy_len] = 0;
++	}
 +	free(tmp);
 +}
 +
@@ -436,8 +441,8 @@ index 830d88b..241f160 100644
 +
 +static HRESULT try_portal_itemdlg(FileDialogImpl *This, HWND hwndOwner)
 +{
-+    struct portal_open_file_params open_params = {0};
-+    struct portal_save_file_params save_params = {0};
++    struct portal_open_file_params *open_params = NULL;
++    struct portal_save_file_params *save_params = NULL;
 +    WCHAR folder_w[MAX_PATH];
 +    WCHAR *dir;
 +    UINT filter_index;
@@ -448,51 +453,55 @@ index 830d88b..241f160 100644
 +    {
 +        WCHAR **paths = NULL;
 +
++        open_params = calloc(1, sizeof(*open_params));
++        if (!open_params)
++            return E_FAIL;
++
 +        /* Open file dialog */
-+        copy_wchar_to_utf8(open_params.title_utf8, sizeof(open_params.title_utf8), This->custom_title);
-+        open_params.initial_dir_utf8[0] = 0;
++        copy_wchar_to_utf8(open_params->title_utf8, sizeof(open_params->title_utf8), This->custom_title);
++        open_params->initial_dir_utf8[0] = 0;
 +        if (This->psi_setfolder || This->psi_defaultfolder)
 +        {
 +			if (get_shellitem_filesys_path(This->psi_setfolder ? This->psi_setfolder : This->psi_defaultfolder,
 +			                               folder_w, ARRAY_SIZE(folder_w)))
 +			{
-+				copy_wchar_to_unix_path(open_params.initial_dir_utf8,
-+				                        sizeof(open_params.initial_dir_utf8), folder_w);
++				copy_wchar_to_unix_path(open_params->initial_dir_utf8,
++				                        sizeof(open_params->initial_dir_utf8), folder_w);
 +			}
 +		}
 +
-+		build_filters_blob_from_specs(open_params.filters_blob, sizeof(open_params.filters_blob),
++		build_filters_blob_from_specs(open_params->filters_blob, sizeof(open_params->filters_blob),
 +		                              This->filterspecs, This->filterspec_count,
-+		                              &open_params.filter_count, &open_params.filters_blob_len);
++		                              &open_params->filter_count, &open_params->filters_blob_len);
 +		filter_index = This->filetypeindex + 1;
-+		open_params.current_filter_index = (open_params.filter_count &&
-+		                                    filter_index <= open_params.filter_count) ? filter_index :
-+		                                    (open_params.filter_count ? 1 : 0);
-+		open_params.flags = 0;
++		open_params->current_filter_index = (open_params->filter_count &&
++		                                    filter_index <= open_params->filter_count) ? filter_index :
++		                                    (open_params->filter_count ? 1 : 0);
++		open_params->flags = 0;
 +		if (This->options & FOS_ALLOWMULTISELECT)
-+			open_params.flags |= PORTAL_OPEN_FLAG_MULTIPLE;
++			open_params->flags |= PORTAL_OPEN_FLAG_MULTIPLE;
 +		if (This->options & FOS_PICKFOLDERS)
-+			open_params.flags |= PORTAL_OPEN_FLAG_DIRECTORY;
++			open_params->flags |= PORTAL_OPEN_FLAG_DIRECTORY;
 +
-+		open_params.max_results = (This->options & FOS_ALLOWMULTISELECT) ? 1024 : 1;
-+		open_params.result_count = 0;
-+		open_params.result_grouped = 0;
-+		open_params.result_buffer[0] = 0;
-+		open_params.result_buffer_len = 0;
++		open_params->max_results = (This->options & FOS_ALLOWMULTISELECT) ? 1024 : 1;
++		open_params->result_count = 0;
++		open_params->result_grouped = 0;
++		open_params->result_buffer[0] = 0;
++		open_params->result_buffer_len = 0;
 +
 +        /* Call Unix library */
-+        status = call_unix_portal(unix_portal_open_file, &open_params);
++        status = call_unix_portal(unix_portal_open_file, open_params);
 +
 +        /* Handle result */
 +        TRACE("portal open result: status=0x%08lx count=%u first_char=%04x grouped=%u\n",
-+              status, open_params.result_count,
-+              open_params.result_buffer[0], open_params.result_grouped);
++              status, open_params->result_count,
++              open_params->result_buffer[0], open_params->result_grouped);
 +
-+        if (status == STATUS_SUCCESS && open_params.result_count && open_params.result_buffer[0])
++        if (status == STATUS_SUCCESS && open_params->result_count && open_params->result_buffer[0])
 +        {
-+            const WCHAR *buf = open_params.result_buffer;
++            const WCHAR *buf = open_params->result_buffer;
 +
-+            if (!(open_params.flags & PORTAL_OPEN_FLAG_MULTIPLE) || open_params.result_count == 1)
++            if (!(open_params->flags & PORTAL_OPEN_FLAG_MULTIPLE) || open_params->result_count == 1)
 +            {
 +                WCHAR *single_paths[2] = { (WCHAR *)buf, NULL };
 +                hr = create_shell_item_array_from_paths(single_paths, &This->psia_results);
@@ -504,17 +513,17 @@ index 830d88b..241f160 100644
 +                    hr = events_OnFileOk(This);
 +                }
 +            }
-+            else if (open_params.result_grouped)
++            else if (open_params->result_grouped)
 +            {
 +                const WCHAR *dir_str = buf;
 +                const WCHAR *p = dir_str + lstrlenW(dir_str) + 1;
 +                UINT i;
 +
-+                paths = calloc(open_params.result_count + 1, sizeof(*paths));
++                paths = calloc(open_params->result_count + 1, sizeof(*paths));
 +                if (!paths) hr = E_OUTOFMEMORY;
 +                else
 +                {
-+                    for (i = 0; i < open_params.result_count; i++)
++                    for (i = 0; i < open_params->result_count; i++)
 +                    {
 +                        const WCHAR *name = p;
 +                        UINT dir_len = lstrlenW(dir_str);
@@ -551,11 +560,11 @@ index 830d88b..241f160 100644
 +                const WCHAR *p = buf;
 +                UINT i;
 +
-+                paths = calloc(open_params.result_count + 1, sizeof(*paths));
++                paths = calloc(open_params->result_count + 1, sizeof(*paths));
 +                if (!paths) hr = E_OUTOFMEMORY;
 +                else
 +                {
-+                    for (i = 0; i < open_params.result_count; i++)
++                    for (i = 0; i < open_params->result_count; i++)
 +                    {
 +                        paths[i] = (WCHAR *)p;
 +                        p += lstrlenW(p) + 1;
@@ -584,21 +593,26 @@ index 830d88b..241f160 100644
 +
 +        if (paths)
 +        {
-+            if (open_params.result_grouped)
++            if (open_params->result_grouped)
 +            {
 +                UINT i;
-+                for (i = 0; i < open_params.result_count; i++) free(paths[i]);
++                for (i = 0; i < open_params->result_count; i++) free(paths[i]);
 +            }
 +            free(paths);
 +        }
++        free(open_params);
 +    }
 +    else
 +    {
++		save_params = calloc(1, sizeof(*save_params));
++		if (!save_params)
++			return E_FAIL;
++
 +		/* Save file dialog */
-+		copy_wchar_to_utf8(save_params.title_utf8, sizeof(save_params.title_utf8), This->custom_title);
-+		save_params.initial_dir_utf8[0] = 0;
-+		save_params.initial_filename_utf8[0] = 0;
-+		save_params.current_file_unix[0] = 0;
++		copy_wchar_to_utf8(save_params->title_utf8, sizeof(save_params->title_utf8), This->custom_title);
++		save_params->initial_dir_utf8[0] = 0;
++		save_params->initial_filename_utf8[0] = 0;
++		save_params->current_file_unix[0] = 0;
 +
 +		if (This->set_filename && *This->set_filename)
 +		{
@@ -607,51 +621,51 @@ index 830d88b..241f160 100644
 +			BOOL has_path = (name && name != This->set_filename) || wcschr(This->set_filename, L':');
 +
 +			if (name && *name && !has_wildcards)
-+				copy_wchar_to_utf8(save_params.initial_filename_utf8,
-+				                   sizeof(save_params.initial_filename_utf8), name);
++				copy_wchar_to_utf8(save_params->initial_filename_utf8,
++				                   sizeof(save_params->initial_filename_utf8), name);
 +
 +			if (has_path && !has_wildcards)
-+				copy_wchar_to_unix_path(save_params.current_file_unix,
-+				                        sizeof(save_params.current_file_unix), This->set_filename);
++				copy_wchar_to_unix_path(save_params->current_file_unix,
++				                        sizeof(save_params->current_file_unix), This->set_filename);
 +
 +			if (name && name != This->set_filename)
 +			{
 +				dir = alloc_dir_from_path(This->set_filename);
 +				if (dir)
 +				{
-+					copy_wchar_to_unix_path(save_params.initial_dir_utf8,
-+					                        sizeof(save_params.initial_dir_utf8), dir);
++					copy_wchar_to_unix_path(save_params->initial_dir_utf8,
++					                        sizeof(save_params->initial_dir_utf8), dir);
 +					free(dir);
 +				}
 +			}
 +		}
 +
-+		if (!save_params.initial_dir_utf8[0] && (This->psi_setfolder || This->psi_defaultfolder))
++		if (!save_params->initial_dir_utf8[0] && (This->psi_setfolder || This->psi_defaultfolder))
 +		{
 +			if (get_shellitem_filesys_path(This->psi_setfolder ? This->psi_setfolder : This->psi_defaultfolder,
 +			                               folder_w, ARRAY_SIZE(folder_w)))
 +			{
-+				copy_wchar_to_unix_path(save_params.initial_dir_utf8,
-+				                        sizeof(save_params.initial_dir_utf8), folder_w);
++				copy_wchar_to_unix_path(save_params->initial_dir_utf8,
++				                        sizeof(save_params->initial_dir_utf8), folder_w);
 +			}
 +		}
 +
-+		build_filters_blob_from_specs(save_params.filters_blob, sizeof(save_params.filters_blob),
++		build_filters_blob_from_specs(save_params->filters_blob, sizeof(save_params->filters_blob),
 +		                              This->filterspecs, This->filterspec_count,
-+		                              &save_params.filter_count, &save_params.filters_blob_len);
++		                              &save_params->filter_count, &save_params->filters_blob_len);
 +		filter_index = This->filetypeindex + 1;
-+		save_params.current_filter_index = (save_params.filter_count &&
-+		                                    filter_index <= save_params.filter_count) ? filter_index :
-+		                                    (save_params.filter_count ? 1 : 0);
-+		save_params.flags = 0;
++		save_params->current_filter_index = (save_params->filter_count &&
++		                                    filter_index <= save_params->filter_count) ? filter_index :
++		                                    (save_params->filter_count ? 1 : 0);
++		save_params->flags = 0;
 +
 +        /* Call Unix library */
-+        status = call_unix_portal(unix_portal_save_file, &save_params);
++        status = call_unix_portal(unix_portal_save_file, save_params);
 +        TRACE("portal save: status=%08lx len=%u first=%04x path=%s\n",
-+              status, save_params.result_path_len,
-+              save_params.result_path[0], debugstr_w(save_params.result_path));
++              status, save_params->result_path_len,
++              save_params->result_path[0], debugstr_w(save_params->result_path));
 +        /* Handle result */
-+        if (status == STATUS_SUCCESS && save_params.result_path[0])
++        if (status == STATUS_SUCCESS && save_params->result_path[0])
 +        {
 +			PIDLIST_ABSOLUTE pidl = NULL;
 +			HRESULT hr_array;
@@ -665,12 +679,12 @@ index 830d88b..241f160 100644
 +			/* Convert path to IShellItem; allow non-existent targets.
 +			 * Order: parse path; try shell item; try ILCreateFromPathW; last resort temp placeholder
 +			 * (delete-on-close) so SHParseDisplayName can succeed without leaving user-visible files. */
-+			hr = SHParseDisplayName(save_params.result_path, NULL, &pidl, 0, NULL);
++			hr = SHParseDisplayName(save_params->result_path, NULL, &pidl, 0, NULL);
 +
 +			if (FAILED(hr) || !pidl)
 +			{
 +				IShellItem *psi = NULL;
-+				hr = SHCreateItemFromParsingName(save_params.result_path, NULL, &IID_IShellItem, (void **)&psi);
++				hr = SHCreateItemFromParsingName(save_params->result_path, NULL, &IID_IShellItem, (void **)&psi);
 +				if (SUCCEEDED(hr) && psi)
 +				{
 +					if (FAILED(SHGetIDListFromObject((IUnknown *)psi, &pidl))) pidl = NULL;
@@ -680,23 +694,23 @@ index 830d88b..241f160 100644
 +
 +			/* Prefer ILCreateFromPathW before touching disk. */
 +			if (!pidl)
-+				pidl = ILCreateFromPathW(save_params.result_path);
++				pidl = ILCreateFromPathW(save_params->result_path);
 +
 +			if (!pidl)
 +			{
-+				/* Last resort: create a temp placeholder (delete-on-close) so SHParseDisplayName can succeed. */
-+				HANDLE h = CreateFileW(save_params.result_path, GENERIC_WRITE, FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
-+				                      NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
++				/* Last resort: create a temp placeholder (delete-on-close) only if absent so we never delete an existing user file. */
++				HANDLE h = CreateFileW(save_params->result_path, GENERIC_WRITE, FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
++				                      NULL, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
 +				if (h != INVALID_HANDLE_VALUE)
 +				{
-+					hr = SHParseDisplayName(save_params.result_path, NULL, &pidl, 0, NULL);
++					hr = SHParseDisplayName(save_params->result_path, NULL, &pidl, 0, NULL);
 +					CloseHandle(h);
 +				}
 +			}
 +
 +			if (!pidl)
 +			{
-+				WARN("Could not create PIDL for save path %s\n", debugstr_w(save_params.result_path));
++				WARN("Could not create PIDL for save path %s\n", debugstr_w(save_params->result_path));
 +			}
 +
 +			if (pidl)
@@ -704,31 +718,30 @@ index 830d88b..241f160 100644
 +				hr_array = SHCreateShellItemArrayFromIDLists(1, (LPCITEMIDLIST*)&pidl, &This->psia_results);
 +				ILFree(pidl);
 +				if (FAILED(hr_array) || !This->psia_results)
-+					WARN("SHCreateShellItemArrayFromIDLists failed %08lx for %s\n", hr_array, debugstr_w(save_params.result_path));
++					WARN("SHCreateShellItemArrayFromIDLists failed %08lx for %s\n", hr_array, debugstr_w(save_params->result_path));
 +				else
 +					TRACE("portal save: built ShellItemArray for %s hr=%08lx\n",
-+					      debugstr_w(save_params.result_path), hr_array);
++					      debugstr_w(save_params->result_path), hr_array);
 +			}
 +			else
 +			{
 +				hr_array = E_FAIL;
 +			}
-+			TRACE("portal save: pidl=%p hr_array=%08lx path=%s\n", pidl, hr_array, debugstr_w(save_params.result_path));
++			TRACE("portal save: pidl=%p hr_array=%08lx path=%s\n", pidl, hr_array, debugstr_w(save_params->result_path));
 +
 +			/* Mirror the chosen path into filename edit for apps querying GetFileName */
-+            set_file_name(This, save_params.result_path);
-+            set_result_folder(This, save_params.result_path);
-+            cache_portal_result(This, save_params.result_path);
++            set_file_name(This, save_params->result_path);
++            set_result_folder(This, save_params->result_path);
++            cache_portal_result(This, save_params->result_path);
 +            /* Fire OnFileOk so apps see the choice immediately */
 +            hr = events_OnFileOk(This);
 +            /* If app rejected (S_FALSE), surface cancel; if we lack results, fail to avoid legacy fallback */
 +            if (hr == S_FALSE)
-+                return HRESULT_FROM_WIN32(ERROR_CANCELLED);
-+
-+			if (FAILED(hr_array) || !This->psia_results)
-+				return HRESULT_FROM_WIN32(ERROR_CANCELLED);
-+
-+			return S_OK;
++                hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
++            else if (FAILED(hr_array) || !This->psia_results)
++                hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
++            else
++                hr = S_OK;
 +		}
 +		else if (status == STATUS_CANCELLED)
 +		{
@@ -740,6 +753,7 @@ index 830d88b..241f160 100644
 +			TRACE("Portal failed with status %08lx\n", status);
 +			hr = E_FAIL;
 +		}
++		free(save_params);
 +	}
 +
 +	return hr;
@@ -766,7 +780,7 @@ index 830d88b..241f160 100644
      return create_dialog(This, hwndOwner);
  }
  
-@@ -2835,6 +3511,13 @@ static HRESULT WINAPI IFileDialog2_fnSetFileNameLabel(IFileDialog2 *iface, LPCWS
+@@ -2835,6 +3525,13 @@ static HRESULT WINAPI IFileDialog2_fnSetFileNameLabel(IFileDialog2 *iface, LPCWS
      return S_OK;
  }
  
@@ -780,7 +794,7 @@ index 830d88b..241f160 100644
  static HRESULT WINAPI IFileDialog2_fnGetResult(IFileDialog2 *iface, IShellItem **ppsi)
  {
      FileDialogImpl *This = impl_from_IFileDialog2(iface);
-@@ -2855,11 +3538,31 @@ static HRESULT WINAPI IFileDialog2_fnGetResult(IFileDialog2 *iface, IShellItem *
+@@ -2855,11 +3552,31 @@ static HRESULT WINAPI IFileDialog2_fnGetResult(IFileDialog2 *iface, IShellItem *
  
              /* Adds a reference. */
              hr = IShellItemArray_GetItemAt(This->psia_results, 0, ppsi);

@@ -12,12 +12,16 @@ if [[ "${WECOM_CEF_STANDALONE:-0}" == "1" ]]; then
         local status_file="$1"
         local stage="$2"
         local detail="${3:-}"
+        local tmp_file=''
 
+        mkdir -p -- "$(dirname -- "${status_file}")"
+        tmp_file="$(mktemp "${status_file}.tmp.XXXXXX")"
         {
             printf 'updated_at=%s\n' "$(date --iso-8601=seconds)"
             printf 'stage=%s\n' "${stage}"
             printf 'detail=%s\n' "${detail}"
-        } > "${status_file}"
+        } > "${tmp_file}"
+        mv -f -- "${tmp_file}" "${status_file}"
     }
 else
     source "${SCRIPT_DIR}/common.sh"
@@ -56,6 +60,39 @@ fi
 # The updater can retain an older version directory.  Only patch the newest
 # installed CEF; the launcher selects the same newest WXWork version.
 cef_dll="${cef_candidates[${#cef_candidates[@]} - 1]}"
+if [[ ! -s "${cef_dll}" ]]; then
+    write_status "${STATUS_FILE}" "unsupported" "path=${cef_dll},size=0"
+    printf 'CEF 兼容补丁跳过空文件：%s\n' "${cef_dll}" >&2
+    exit 0
+fi
+
+cef_stat="$(stat -c '%s %Y' -- "${cef_dll}")"
+cef_size="${cef_stat%% *}"
+cef_mtime="${cef_stat#* }"
+
+# 快速路径：若状态文件已记录同一文件（路径、大小、mtime 一致）且对应偏移处仍是 6 字节 NOP，
+# 则直接返回，避免每次启动对 ~140 MiB 的 libcef.dll 做全量哈希与扫描。
+if [[ -f "${STATUS_FILE}" ]]; then
+    cached_stage="$(sed -n 's/^stage=//p' "${STATUS_FILE}" | head -n 1)"
+    cached_detail="$(sed -n 's/^detail=//p' "${STATUS_FILE}" | head -n 1)"
+    if [[ "${cached_stage}" == "patched" && \
+          "${cached_detail}" == *"path=${cef_dll},size=${cef_size},mtime=${cef_mtime},"* ]]; then
+        cached_offset="$(printf '%s\n' "${cached_detail}" | sed -n 's/.*offset=\([0-9][0-9]*\).*/\1/p')"
+        if [[ -n "${cached_offset}" ]] && LC_ALL=C python3 - "${cef_dll}" "${cached_offset}" <<'PY'
+import sys
+
+path = sys.argv[1]
+offset = int(sys.argv[2])
+with open(path, "rb") as stream:
+    stream.seek(offset)
+    sys.exit(0 if stream.read(6) == b"\x90" * 6 else 1)
+PY
+        then
+            exit 0
+        fi
+    fi
+fi
+
 cef_sha256="$(sha256sum "${cef_dll}" | awk '{print $1}')"
 
 # CEF 107 protects the first .data page and then asserts that VirtualProtect
@@ -70,6 +107,7 @@ import mmap
 import re
 import sys
 
+anchor = b"\x83\xbd\x2c\xff\xff\xff\x04"
 pattern = re.compile(
     rb"\x68....\xff\x15....\x85\xc0\x0f\x84...."
     rb"\x83\xbd\x2c\xff\xff\xff\x04"
@@ -79,11 +117,23 @@ pattern = re.compile(
 
 with open(sys.argv[1], "rb") as stream:
     with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
-        for match in pattern.finditer(data):
-            branch_offset = match.start() + 26
-            branch = data[branch_offset : branch_offset + 6]
-            kind = "patched" if branch == b"\x90" * 6 else "original"
-            print(f"{kind}:{branch_offset}")
+        pos = 0
+        size = len(data)
+        while True:
+            hit = data.find(anchor, pos)
+            if hit < 0:
+                break
+            pos = hit + 1
+            start = hit - 19
+            end = hit + 19
+            if start < 0 or end > size:
+                continue
+            window = data[start:end]
+            if pattern.fullmatch(window):
+                branch_offset = start + 26
+                branch = window[26:32]
+                kind = "patched" if branch == b"\x90" * 6 else "original"
+                print(f"{kind}:{branch_offset}")
 PY
 )"
 
@@ -93,7 +143,7 @@ if [[ -n "${scan_output}" ]]; then
 fi
 if (( ${#matches[@]} != 1 )); then
     write_status "${STATUS_FILE}" "unsupported" \
-        "path=${cef_dll},sha256=${cef_sha256},matches=${#matches[@]}"
+        "path=${cef_dll},size=${cef_size},mtime=${cef_mtime},sha256=${cef_sha256},matches=${#matches[@]}"
     printf 'CEF 兼容补丁未修改未知指令布局：%s（匹配数 %s）\n' \
         "${cef_dll}" "${#matches[@]}" >&2
     exit 0
@@ -108,13 +158,20 @@ fi
 
 if [[ "${match_kind}" == "patched" ]]; then
     write_status "${STATUS_FILE}" "patched" \
-        "path=${cef_dll},sha256=${cef_sha256},offset=${branch_offset}"
+        "path=${cef_dll},size=${cef_size},mtime=${cef_mtime},sha256=${cef_sha256},offset=${branch_offset}"
     exit 0
 fi
 if [[ "${match_kind}" != "original" ]]; then
     write_status "${STATUS_FILE}" "scan-error" "result=${matches[0]}"
     exit 70
 fi
+
+backup_tmp=''
+patched_tmp=''
+cleanup_tmp() {
+    rm -f -- "${backup_tmp}" "${patched_tmp}"
+}
+trap cleanup_tmp EXIT
 
 backup="${cef_dll}.wecomwine-backup-${cef_sha256:0:16}"
 if [[ -e "${backup}" ]]; then
@@ -126,24 +183,37 @@ if [[ -e "${backup}" ]]; then
         exit 74
     fi
 else
-    cp --preserve=all -- "${cef_dll}" "${backup}"
+    backup_tmp="$(mktemp "${backup}.tmp.XXXXXX")"
+    cp --reflink=auto --preserve=all -- "${cef_dll}" "${backup_tmp}"
+    mv -f -- "${backup_tmp}" "${backup}"
+    backup_tmp=''
 fi
 
-printf '\220\220\220\220\220\220' | dd of="${cef_dll}" bs=1 \
-    seek="${branch_offset}" conv=notrunc status=none
+patched_tmp="$(mktemp "${cef_dll}.wecomwine-patch.XXXXXX")"
+cp --reflink=auto --preserve=all -- "${cef_dll}" "${patched_tmp}"
+LC_ALL=C python3 - "${patched_tmp}" "${branch_offset}" <<'PY'
+import os
+import sys
 
-patched_bytes="$(dd if="${cef_dll}" bs=1 skip="${branch_offset}" count=6 \
-    status=none | od -An -tx1 | tr -d ' \n')"
-if [[ "${patched_bytes}" != "909090909090" ]]; then
-    cp --preserve=all -- "${backup}" "${cef_dll}"
-    write_status "${STATUS_FILE}" "verify-failed-restored" \
-        "path=${cef_dll},offset=${branch_offset},bytes=${patched_bytes}"
-    printf 'CEF 补丁校验失败，已恢复原文件：%s\n' "${cef_dll}" >&2
-    exit 74
-fi
+path = sys.argv[1]
+offset = int(sys.argv[2])
+with open(path, "r+b") as stream:
+    stream.seek(offset)
+    stream.write(b"\x90" * 6)
+    stream.flush()
+    os.fsync(stream.fileno())
+    stream.seek(offset)
+    if stream.read(6) != b"\x90" * 6:
+        sys.exit(1)
+PY
+mv -f -- "${patched_tmp}" "${cef_dll}"
+patched_tmp=''
 
+patched_stat="$(stat -c '%s %Y' -- "${cef_dll}")"
+patched_size="${patched_stat%% *}"
+patched_mtime="${patched_stat#* }"
 patched_sha256="$(sha256sum "${cef_dll}" | awk '{print $1}')"
 write_status "${STATUS_FILE}" "patched" \
-    "path=${cef_dll},sha256=${patched_sha256},offset=${branch_offset},backup=${backup}"
+    "path=${cef_dll},size=${patched_size},mtime=${patched_mtime},sha256=${patched_sha256},offset=${branch_offset},backup=${backup}"
 printf '%s patched WeCom CEF old-protection assertion path=%s offset=%s\n' \
     "$(date --iso-8601=seconds)" "${cef_dll}" "${branch_offset}"

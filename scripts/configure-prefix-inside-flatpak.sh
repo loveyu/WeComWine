@@ -28,15 +28,24 @@ isolate_inaccessible_shell_folders()
     done
 }
 
+wait_wineserver()
+{
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 3m wineserver --wait
+    else
+        wineserver --wait
+    fi
+}
+
 # Existing prefixes are repaired before wineboot touches shell folders.  A
 # fresh prefix needs one wineboot pass to create its profile, then a second
 # pass after inaccessible links have been isolated.
 isolate_inaccessible_shell_folders
 wineboot --update
-wineserver --wait
+wait_wineserver
 isolate_inaccessible_shell_folders
 wineboot --update
-wineserver --wait
+wait_wineserver
 
 wine reg.exe add "HKCU\Software\Wine\X11 Driver" \
     /v FileDialogPortal /t REG_SZ /d auto /f
@@ -66,4 +75,4 @@ if [ -n "${font_family}" ]; then
     done
 fi
 
-wineserver --wait
+wait_wineserver

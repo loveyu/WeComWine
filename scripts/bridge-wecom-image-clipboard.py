@@ -271,6 +271,107 @@ def parse_bmp_dimensions(data: bytes) -> tuple[int, int] | None:
     return width, abs_height
 
 
+def _read_bounded_stdout(
+    cmd: list[str],
+    max_bytes: int,
+    timeout: float,
+    input_bytes: bytes | None = None,
+) -> tuple[int, bytes]:
+    """流式读取子进程 stdout，超过 max_bytes 立即终止，避免大输出触发 OOM。"""
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE if input_bytes is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        return -1, b""
+
+    def _feed_stdin(pipe: object, payload: bytes) -> None:
+        try:
+            pipe.write(payload)  # type: ignore[attr-defined]
+            pipe.close()  # type: ignore[attr-defined]
+        except OSError:
+            pass
+
+    feeder: threading.Thread | None = None
+    if input_bytes is not None and proc.stdin is not None:
+        feeder = threading.Thread(target=_feed_stdin, args=(proc.stdin, input_bytes), daemon=True)
+        feeder.start()
+
+    assert proc.stdout is not None
+    fd = proc.stdout.fileno()
+    os.set_blocking(fd, False)
+    chunks: list[bytes] = []
+    total = 0
+    deadline = time.monotonic() + timeout
+    overflowed = False
+    timed_out = False
+
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                break
+            try:
+                readable, _, _ = select.select([fd], [], [], min(remaining, 0.2))
+            except InterruptedError:
+                continue
+            if not readable:
+                if proc.poll() is not None:
+                    # 再尝试读空残留管道缓冲
+                    try:
+                        while True:
+                            part = os.read(fd, 65536)
+                            if not part:
+                                break
+                            total += len(part)
+                            if total > max_bytes:
+                                overflowed = True
+                                break
+                            chunks.append(part)
+                    except BlockingIOError:
+                        pass
+                    break
+                continue
+            eof = False
+            try:
+                while True:
+                    part = os.read(fd, 65536)
+                    if not part:
+                        eof = True
+                        break
+                    total += len(part)
+                    if total > max_bytes:
+                        overflowed = True
+                        break
+                    chunks.append(part)
+            except BlockingIOError:
+                pass
+            if overflowed or eof:
+                break
+    finally:
+        if overflowed or timed_out or proc.poll() is None:
+            proc.kill()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=1)
+        try:
+            proc.stdout.close()
+        except OSError:
+            pass
+        if feeder is not None:
+            feeder.join(timeout=1)
+
+    if overflowed or timed_out:
+        return -1, b""
+    return proc.returncode if proc.returncode is not None else -1, b"".join(chunks)
+
+
 def convert_to_bmp3(raw_bytes: bytes, source_mime: str, magick: str) -> tuple[bytes, int, int] | None:
     if not raw_bytes or len(raw_bytes) > MAX_SOURCE_BYTES:
         return None
@@ -283,33 +384,37 @@ def convert_to_bmp3(raw_bytes: bytes, source_mime: str, magick: str) -> tuple[by
     fmt = MAGICK_FORMAT_MAP.get(source_mime)
     if fmt is None:
         return None
-    try:
-        proc = subprocess.run(
-            [
-                magick,
-                f"{fmt}:-[0]",
-                "-background",
-                "white",
-                "-alpha",
-                "remove",
-                "-alpha",
-                "off",
-                "bmp3:-",
-            ],
-            input=raw_bytes,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            timeout=10,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
+    rc, output = _read_bounded_stdout(
+        [
+            magick,
+            "-limit",
+            "area",
+            "64MiB",
+            "-limit",
+            "memory",
+            "128MiB",
+            "-limit",
+            "map",
+            "128MiB",
+            f"{fmt}:-[0]",
+            "-background",
+            "white",
+            "-alpha",
+            "remove",
+            "-alpha",
+            "off",
+            "bmp3:-",
+        ],
+        max_bytes=MAX_BMP_BYTES,
+        timeout=10.0,
+        input_bytes=raw_bytes,
+    )
+    if rc != 0 or not output or len(output) > MAX_BMP_BYTES:
         return None
-    if proc.returncode != 0 or not proc.stdout or len(proc.stdout) > MAX_BMP_BYTES:
-        return None
-    dims = parse_bmp_dimensions(proc.stdout)
+    dims = parse_bmp_dimensions(output)
     if dims is None:
         return None
-    return proc.stdout, dims[0], dims[1]
+    return output, dims[0], dims[1]
 
 
 class ClipboardSource:
@@ -343,19 +448,10 @@ class ClipboardSource:
             cmd = ["wl-paste", "--no-newline", "--type", mime]
         else:
             cmd = ["copyq", "clipboard", mime]
-        try:
-            proc = subprocess.run(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                timeout=timeout,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError):
+        rc, output = _read_bounded_stdout(cmd, max_bytes=MAX_SOURCE_BYTES, timeout=timeout)
+        if rc != 0:
             return b""
-        if proc.returncode != 0:
-            return b""
-        return proc.stdout
+        return output
 
 
 class X11SelectionHost:
@@ -745,7 +841,8 @@ class X11SelectionHost:
         return False, "", False
 
     def request_stop(self) -> None:
-        self._cmd_queue.put(("stop",))
+        # 仅设停止标志并通过非阻塞管道唤醒 select，不操作 Queue 锁，信号处理器内调用亦安全无死锁。
+        self._stop = True
         self._notify_wakeup()
 
     def serve_forever(self) -> None:
@@ -802,6 +899,7 @@ class ImageClipboardBridge:
 
     def stop(self) -> None:
         self.stop_event.set()
+        self.host.request_stop()
         proc = self._watch_proc
         if proc is not None and proc.poll() is None:
             proc.terminate()
@@ -809,7 +907,10 @@ class ImageClipboardBridge:
                 proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 proc.kill()
-        self.host.request_stop()
+                try:
+                    proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    pass
 
     def sync_once(self) -> None:
         owns, current_token, recent_wine = self.host.query_state()
@@ -868,12 +969,13 @@ class ImageClipboardBridge:
             return
 
         token = secrets.token_hex(16)
-        mime_map: dict[str, bytes] = {
-            "image/bmp": bmp_bytes,
-            MARKER_MIME: token.encode("ascii"),
-        }
+        # 将原图格式（如带透明通道的 image/png）排在 image/bmp 之前，避免 CopyQ 等
+        # Wayland 消费方优先读取白底 24-bit BMP 重编码产生重复历史；Wine 仍按自身格式表取 image/bmp。
+        mime_map: dict[str, bytes] = {}
         if image_mime not in BMP_MIMES:
             mime_map[image_mime] = raw_bytes
+        mime_map["image/bmp"] = bmp_bytes
+        mime_map[MARKER_MIME] = token.encode("ascii")
 
         if self.host.publish(token, mime_map):
             self._last_bmp_sha256 = bmp_sha256
@@ -918,25 +1020,34 @@ class ImageClipboardBridge:
                 if not readable:
                     continue
                 chunk = ""
+                eof = False
                 try:
                     while True:
                         part = os.read(fd, 4096)
                         if not part:
+                            eof = True
                             break
                         chunk += part.decode("utf-8", errors="ignore")
                 except BlockingIOError:
                     pass
-                if not chunk:
-                    if proc.poll() is not None:
-                        break
-                    continue
-                self.sync_once()
+                if chunk:
+                    self.sync_once()
+                if eof:
+                    break
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
             if proc.poll() is None:
                 proc.terminate()
                 try:
                     proc.wait(timeout=2)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+                    try:
+                        proc.wait(timeout=1)
+                    except subprocess.TimeoutExpired:
+                        pass
             self._watch_proc = None
             if not self.stop_event.is_set():
                 self.stop_event.wait(0.5)
@@ -954,12 +1065,8 @@ class ImageClipboardBridge:
 
 
 def main() -> int:
-    state_dir = Path(
-        os.environ.get(
-            "WECOM_STATE_DIR",
-            Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "wecom-flatpak-poc",
-        )
-    )
+    xdg_state_home = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local/state")
+    state_dir = Path(os.environ.get("WECOM_STATE_DIR") or str(Path(xdg_state_home) / "wecom-flatpak-poc"))
     status_file = state_dir / "image-clipboard-bridge.status"
     try:
         poll_interval = max(0.2, float(os.environ.get("WECOM_IMAGE_CLIPBOARD_POLL_INTERVAL", "0.5")))
@@ -994,7 +1101,9 @@ def main() -> int:
     write_status(status_file, "watching", f"source={mode},mode=x11-no-incr")
 
     def _handle_signal(_signum: int, _frame: object) -> None:
-        bridge.stop()
+        # 信号处理器仅设置无锁标志并唤醒主循环，不在信号上下文中等待子进程或获取 Queue 锁。
+        bridge.stop_event.set()
+        host.request_stop()
 
     signal.signal(signal.SIGTERM, _handle_signal)
     signal.signal(signal.SIGINT, _handle_signal)

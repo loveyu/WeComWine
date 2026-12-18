@@ -11,7 +11,7 @@ mkdir -p "${APP_DIR}/files/${SHARED_WINE_MOUNT}"
 
 # 只改写构建目录中的已知底层路径，保持企业微信前缀内的绝对链接仍然有效。
 while IFS= read -r relative_path; do
-    [[ "${relative_path}" != /* && "${relative_path}" != *..* ]]
+    [[ -n "${relative_path}" && "${relative_path}" != /* && "${relative_path}" != *..* ]]
     rm -rf -- "${APP_DIR}/files/${relative_path}"
     mkdir -p "$(dirname -- "${APP_DIR}/files/${relative_path}")"
     ln -s "/app/${SHARED_WINE_MOUNT}/${relative_path}" \

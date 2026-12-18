@@ -3,79 +3,105 @@ Subject: [PATCH] riched20: paste DIB clipboard data without server synthesis
 
 The Deepin Wine 10 wineserver carries vendor-specific protocol changes and
 cannot be replaced by the upstream server build. Its clipboard therefore does
-not synthesize CF_ENHMETAFILE from CF_DIB. Read the bitmap data directly from
-the clipboard so the X11 image/bmp bridge still reaches WeCom's OLE callback.
+not synthesize CF_ENHMETAFILE from CF_DIB. Read the bitmap data through
+IDataObject_GetData (backed by ole32's CF_DIB/CF_DIBV5 TYMED_HGLOBAL support),
+validate the DIB header and pixel offset, convert dimensions to twips, and
+insert the static bitmap object so the X11 image/bmp bridge reaches WeCom's
+OLE callback cleanly.
 ---
- dlls/riched20/editor.c | 79 ++++++++++++++++++++++++++++++++++++++++++++++++++
- 1 file changed, 79 insertions(+)
+ dlls/riched20/editor.c | 72 ++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 72 insertions(+)
 
 --- a/dlls/riched20/editor.c
 +++ b/dlls/riched20/editor.c
-@@ -2298,6 +2298,63 @@
+@@ -2298,6 +2298,86 @@
      return hr;
  }
  
 +static HRESULT paste_dib(ME_TextEditor *editor, FORMATETC *fmt, STGMEDIUM *med)
 +{
 +    BITMAPINFO *bi;
-+    HGLOBAL data;
 +    HDC hdc;
 +    HBITMAP hbmp = NULL;
 +    SIZEL sz = {0, 0};
-+    unsigned int colors;
++    SIZE_T size, header_size, mask_bytes = 0, bits_offset;
++    unsigned int colors = 0;
 +    HRESULT hr = E_FAIL;
 +
-+    if (!OpenClipboard( NULL ))
++    if (med->tymed != TYMED_HGLOBAL || !med->hGlobal)
 +    {
 +        ReleaseStgMedium( med );
 +        return E_FAIL;
 +    }
-+    data = GetClipboardData( fmt->cfFormat );
-+    bi = data ? GlobalLock( data ) : NULL;
++
++    size = GlobalSize( med->hGlobal );
++    if (size < sizeof(BITMAPINFOHEADER))
++    {
++        ReleaseStgMedium( med );
++        return E_FAIL;
++    }
++
++    bi = GlobalLock( med->hGlobal );
 +    if (!bi)
 +    {
-+        CloseClipboard();
 +        ReleaseStgMedium( med );
 +        return E_FAIL;
 +    }
 +
-+    colors = bi->bmiHeader.biClrUsed;
-+    if (!colors && bi->bmiHeader.biBitCount <= 8)
-+        colors = 1u << bi->bmiHeader.biBitCount;
++    header_size = bi->bmiHeader.biSize;
++    if (header_size >= sizeof(BITMAPINFOHEADER) && header_size <= size &&
++        bi->bmiHeader.biWidth > 0 && bi->bmiHeader.biHeight != 0 &&
++        bi->bmiHeader.biHeight != INT_MIN)
++    {
++        if (bi->bmiHeader.biCompression == BI_BITFIELDS &&
++            header_size == sizeof(BITMAPINFOHEADER))
++            mask_bytes = 3 * sizeof(DWORD);
++        if (bi->bmiHeader.biClrUsed)
++            colors = bi->bmiHeader.biClrUsed;
++        else if (bi->bmiHeader.biBitCount <= 8)
++            colors = 1u << bi->bmiHeader.biBitCount;
 +
-+    hdc = GetDC( 0 );
-+    if (hdc)
-+    {
-+        hbmp = CreateDIBitmap( hdc, &bi->bmiHeader, CBM_INIT,
-+                               (char *)(bi + 1) + colors * sizeof(RGBQUAD),
-+                               bi, DIB_RGB_COLORS );
-+        ReleaseDC( 0, hdc );
++        if (colors <= 65536)
++        {
++            bits_offset = header_size + mask_bytes + (SIZE_T)colors * sizeof(RGBQUAD);
++            if (bits_offset < size)
++            {
++                hdc = GetDC( 0 );
++                if (hdc)
++                {
++                    int dpi_x = GetDeviceCaps( hdc, LOGPIXELSX );
++                    int dpi_y = GetDeviceCaps( hdc, LOGPIXELSY );
++                    hbmp = CreateDIBitmap( hdc, &bi->bmiHeader, CBM_INIT,
++                                           (const char *)bi + bits_offset,
++                                           bi, DIB_RGB_COLORS );
++                    if (hbmp)
++                    {
++                        sz.cx = MulDiv( bi->bmiHeader.biWidth, 1440, dpi_x > 0 ? dpi_x : 96 );
++                        sz.cy = MulDiv( abs( bi->bmiHeader.biHeight ), 1440, dpi_y > 0 ? dpi_y : 96 );
++                    }
++                    ReleaseDC( 0, hdc );
++                }
++            }
++        }
 +    }
-+    if (hbmp)
-+    {
-+        sz.cx = bi->bmiHeader.biWidth;
-+        sz.cy = abs( bi->bmiHeader.biHeight );
-+    }
-+    GlobalUnlock( data );
-+    CloseClipboard();
++    GlobalUnlock( med->hGlobal );
 +    ReleaseStgMedium( med );
 +
 +    if (!hbmp) return E_FAIL;
++    /* insert_static_object takes ownership of hbmp on both success and failure. */
 +    hr = insert_static_object( editor, NULL, hbmp, &sz );
 +    if (SUCCEEDED(hr))
 +    {
 +        ME_CommitUndo( editor );
 +        ME_UpdateRepaint( editor, FALSE );
 +    }
-+    else
-+        DeleteObject( hbmp );
 +    return hr;
 +}
 +
  static struct paste_format
  {
      FORMATETC fmt;
-@@ -2308,6 +2365,8 @@
+@@ -2308,5 +2388,7 @@
      {{ -1,             NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL }, paste_rtf, L"Rich Text Format" },
      {{ CF_UNICODETEXT, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL }, paste_text },
      {{ CF_ENHMETAFILE, NULL, DVASPECT_CONTENT, -1, TYMED_ENHMF },   paste_emf },
@@ -83,28 +109,3 @@ the clipboard so the X11 image/bmp bridge still reaches WeCom's OLE callback.
 +    {{ CF_DIBV5,       NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL }, paste_dib },
      {{ 0 }}
  };
- 
-@@ -2360,9 +2419,20 @@
-         {
-             if (!check_only)
-             {
--                hr = IDataObject_GetData( data, &format->fmt, &med );
--                if (hr != S_OK) goto done;
--                hr = format->paste( editor, &format->fmt, &med );
-+                if (format->fmt.cfFormat == CF_DIB || format->fmt.cfFormat == CF_DIBV5)
-+                {
-+                    /* Wine's non-OLE clipboard bridge exposes DIB data through
-+                     * GetClipboardData but cannot provide an OLE TYMED. */
-+                    memset( &med, 0, sizeof(med) );
-+                    med.tymed = TYMED_HGLOBAL;
-+                    hr = format->paste( editor, &format->fmt, &med );
-+                }
-+                else
-+                {
-+                    hr = IDataObject_GetData( data, &format->fmt, &med );
-+                    if (hr != S_OK) goto done;
-+                    hr = format->paste( editor, &format->fmt, &med );
-+                }
-             }
-             break;
-         }

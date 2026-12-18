@@ -21,6 +21,7 @@ flock 9
 
 if ! cmp -s "${PROJECT_DIR}/host-integration.sha256" "${INSTALL_ROOT}/host-integration.sha256" || \
    ! (cd "${INSTALL_ROOT}" && sha256sum --check --quiet host-integration.sha256); then
+    WECOM_HOST_LOCK_HELD=1 \
     WECOM_HOST_APP_ID=io.github.loveyu.WeComWine.Deepin \
         bash "${PROJECT_DIR}/scripts/install-user.sh"
 else

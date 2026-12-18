@@ -9,6 +9,15 @@ STATUS_FILE="${STATE_DIR}/native-richedit.status"
 require_native="${WECOM_REQUIRE_NATIVE_RICHEDIT:-0}"
 native_enabled="${WECOM_NATIVE_RICHEDIT:-1}"
 
+# 与桌面入口（run-deepin-package.sh）共用同一前缀启动锁，在修改 CEF/RichEdit 前即串行化。
+mkdir -p -- "$(dirname -- "${WINEPREFIX_HOST}")"
+exec 9> "${WINEPREFIX_HOST}.launch.lock"
+if ! flock -n 9; then
+    printf '企业微信已在该前缀中运行，忽略重复启动：%s\n' "${WINEPREFIX_HOST}" >&2
+    exit 0
+fi
+export WECOM_LAUNCH_LOCK_HELD=1
+
 # Deepin mode keeps its packaged RichEdit and does not sync the separate Win2k
 # extension. The packaged 5.0.7 client still uses the narrowly matched CEF
 # protection-assertion compatibility patch.

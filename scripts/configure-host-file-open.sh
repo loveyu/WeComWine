@@ -7,9 +7,9 @@ set -Eeuo pipefail
 readonly association_version="4"
 readonly marker="${WINEPREFIX}/.host-file-open-associations"
 readonly progid='WeCom.HostOpen'
-readonly user_classes_key='HKCU\Software\Classes'
-readonly machine_classes_key='HKLM\Software\Classes'
-readonly open_command='"C:\windows\system32\winebrowser.exe" "%1"'
+readonly user_classes_key='HKEY_CURRENT_USER\Software\Classes'
+readonly machine_classes_key='HKEY_LOCAL_MACHINE\Software\Classes'
+readonly open_command='\"C:\\windows\\system32\\winebrowser.exe\" \"%1\"'
 readonly browser_commands='/app/bin/wecom-host-open,xdg-open'
 
 if [[ -f "${marker}" ]] && [[ "$(<"${marker}")" == "${association_version}" ]]; then
@@ -28,41 +28,56 @@ fi
 # HKCU leaves ShellExecute on pngfile (or with no ProgID for zip).  This is a
 # dedicated WeCom prefix, therefore install the effective association in the
 # machine classes hive as well as the per-user hive.
-# Version 1 accidentally escaped the shell variables after the registry path
-# separator. Remove those literal keys before writing the corrected entries.
-/app/bin/deepin-wine reg.exe delete 'HKCU\Software\Classes${progid}' /f \
-    >/dev/null 2>&1 || true
-/app/bin/deepin-wine reg.exe delete 'HKCU\Software\Classes${extension}' /f \
-    >/dev/null 2>&1 || true
+# 合并为单次 regedit 导入，避免 120+ 次串行启动 reg.exe。
+reg_file="$(mktemp "${WINEPREFIX}/.host-file-open.XXXXXX.reg")"
+marker_tmp=''
+cleanup() {
+    rm -f -- "${reg_file}" "${marker_tmp}"
+}
+trap cleanup EXIT
 
-for classes_key in "${user_classes_key}" "${machine_classes_key}"; do
-    /app/bin/deepin-wine reg.exe add \
-        "${classes_key}\\${progid}" \
-        /ve /t REG_SZ /d '宿主系统默认应用' /f >/dev/null
-    /app/bin/deepin-wine reg.exe add \
-        "${classes_key}\\${progid}\\shell\\open\\command" \
-        /ve /t REG_SZ /d "${open_command}" /f >/dev/null
-done
-/app/bin/deepin-wine reg.exe add \
-    'HKCU\Software\Wine\WineBrowser' \
-    /v Browsers /t REG_SZ /d "${browser_commands}" /f >/dev/null
+{
+    printf 'Windows Registry Editor Version 5.00\r\n\r\n'
+    # Version 1 accidentally escaped the shell variables after the registry path
+    # separator. Remove those literal keys before writing the corrected entries.
+    printf '[-HKEY_CURRENT_USER\\Software\\Classes${progid}]\r\n'
+    printf '[-HKEY_CURRENT_USER\\Software\\Classes${extension}]\r\n\r\n'
 
-for extension in \
-    .doc .docx .docm .dot .dotx \
-    .xls .xlsx .xlsm .xlsb .csv \
-    .ppt .pptx .pptm .pps .ppsx \
-    .pdf .txt .rtf .md .odt .ods .odp .wps .et .dps \
-    .zip .rar .7z .tar .gz .bz2 .xz \
-    .jpg .jpeg .png .gif .bmp .webp .svg .tif .tiff \
-    .mp3 .wav .ogg .flac .m4a \
-    .mp4 .mkv .avi .mov .webm .wmv \
-    .eml .ics .json .xml .html .htm; do
     for classes_key in "${user_classes_key}" "${machine_classes_key}"; do
-        /app/bin/deepin-wine reg.exe add \
-            "${classes_key}\\${extension}" \
-            /ve /t REG_SZ /d "${progid}" /f >/dev/null
+        printf '[%s\\%s]\r\n@="宿主系统默认应用"\r\n\r\n' \
+            "${classes_key}" "${progid}"
+        printf '[%s\\%s\\shell\\open\\command]\r\n@="%s"\r\n\r\n' \
+            "${classes_key}" "${progid}" "${open_command}"
     done
-done
 
-/app/deepin-wine10-stable/bin/wineserver --wait
-printf '%s\n' "${association_version}" > "${marker}"
+    printf '[HKEY_CURRENT_USER\\Software\\Wine\\WineBrowser]\r\n'
+    printf '"Browsers"="%s"\r\n\r\n' "${browser_commands}"
+
+    for extension in \
+        .doc .docx .docm .dot .dotx \
+        .xls .xlsx .xlsm .xlsb .csv \
+        .ppt .pptx .pptm .pps .ppsx \
+        .pdf .txt .rtf .md .odt .ods .odp .wps .et .dps \
+        .zip .rar .7z .tar .gz .bz2 .xz \
+        .jpg .jpeg .png .gif .bmp .webp .svg .tif .tiff \
+        .mp3 .wav .ogg .flac .m4a \
+        .mp4 .mkv .avi .mov .webm .wmv \
+        .eml .ics .json .xml .html .htm; do
+        for classes_key in "${user_classes_key}" "${machine_classes_key}"; do
+            printf '[%s\\%s]\r\n@="%s"\r\n\r\n' \
+                "${classes_key}" "${extension}" "${progid}"
+        done
+    done
+} > "${reg_file}"
+
+/app/bin/deepin-wine regedit /S "${reg_file}" >/dev/null
+if command -v timeout >/dev/null 2>&1; then
+    timeout 3m /app/deepin-wine10-stable/bin/wineserver --wait
+else
+    /app/deepin-wine10-stable/bin/wineserver --wait
+fi
+
+marker_tmp="$(mktemp "${marker}.tmp.XXXXXX")"
+printf '%s\n' "${association_version}" > "${marker_tmp}"
+mv -f -- "${marker_tmp}" "${marker}"
+marker_tmp=''

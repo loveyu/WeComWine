@@ -165,6 +165,22 @@ if magick:
     _tok3, targets3 = host.published[2]
     assert targets3["image/png"] == png_bytes
     assert mod.parse_bmp_dimensions(targets3["image/bmp"]) == (16, 12)
+    keys3 = list(targets3.keys())
+    assert keys3.index("image/png") < keys3.index("image/bmp")
+
+# 8. 流式读取超限时立即中止子进程并返回非零退出码与空字节，不无界吃内存
+rc_over, data_over = mod._read_bounded_stdout(
+    [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'A' * 65536)"],
+    max_bytes=1024,
+    timeout=5.0,
+)
+assert rc_over != 0 and data_over == b""
+rc_ok, data_ok = mod._read_bounded_stdout(
+    [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'OK')"],
+    max_bytes=1024,
+    timeout=5.0,
+)
+assert rc_ok == 0 and data_ok == b"OK"
 PY
 
 # 宿主缺少必需命令时安全降级退出 0 并记录状态。

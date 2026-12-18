@@ -51,6 +51,12 @@ while (($#)); do
     esac
 done
 
+if [[ "${RELEASE_VERSION}" == *'@WECOMWINE_VERSION@'* || \
+      ! "${RELEASE_VERSION}" =~ ^[0-9A-Za-z._+-]+$ ]]; then
+    printf '无效的发布版本号（请勿直接运行模板文件）：%s\n' "${RELEASE_VERSION}" >&2
+    exit 64
+fi
+
 for command_name in awk curl flatpak install mktemp sha256sum systemctl tar; do
     if ! command -v "${command_name}" >/dev/null 2>&1; then
         printf '缺少安装命令：%s\n' "${command_name}" >&2
@@ -70,11 +76,19 @@ manifest_name="RELEASE_SHA256SUMS"
 install -d "${DOWNLOAD_DIR}"
 DOWNLOAD_DIR="$(cd -- "${DOWNLOAD_DIR}" && pwd -P)"
 
+extract_dir=''
+active_part_file=''
+cleanup() {
+    rm -rf -- "${extract_dir}" "${active_part_file}"
+}
+trap cleanup EXIT
+
 download_asset() {
     local name="$1"
     local target="${DOWNLOAD_DIR}/${name}"
 
     if [[ ! -f "${target}" ]]; then
+        active_part_file="${target}.part.$$"
         curl \
             --fail \
             --location \
@@ -83,8 +97,10 @@ download_asset() {
             --retry 8 \
             --retry-all-errors \
             --continue-at - \
-            --output "${target}" \
+            --output "${active_part_file}" \
             "${release_base}/${name}"
+        mv -f -- "${active_part_file}" "${target}"
+        active_part_file=''
     fi
 }
 
@@ -100,7 +116,8 @@ verify_asset() {
     fi
     actual="$(sha256sum "${DOWNLOAD_DIR}/${name}" | awk '{print $1}')"
     if [[ "${actual}" != "${expected}" ]]; then
-        printf 'Release 制品摘要不匹配：%s\nexpected=%s\nactual=%s\n' \
+        rm -f -- "${DOWNLOAD_DIR}/${name}"
+        printf 'Release 制品摘要不匹配（已清理损坏缓存）：%s\nexpected=%s\nactual=%s\n' \
             "${name}" "${expected}" "${actual}" >&2
         exit 65
     fi
@@ -114,10 +131,6 @@ verify_asset "${main_name}"
 verify_asset "${source_name}"
 
 extract_dir="$(mktemp -d "${TMPDIR:-/tmp}/wecomwine-install.XXXXXX")"
-cleanup() {
-    rm -rf -- "${extract_dir}"
-}
-trap cleanup EXIT
 
 tar -xzf "${DOWNLOAD_DIR}/${source_name}" -C "${extract_dir}"
 project_dir="${extract_dir}/wecom-wine-flatpak-${RELEASE_VERSION}"

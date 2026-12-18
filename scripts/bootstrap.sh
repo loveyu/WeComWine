@@ -9,14 +9,47 @@ STATUS_FILE="${STATE_DIR}/bootstrap.status"
 LOCK_FILE="${STATE_DIR}/bootstrap.lock"
 LOG_FILE="${LOG_DIR}/bootstrap.log"
 
-rotate_log "${LOG_FILE}"
-exec >> "${LOG_FILE}" 2>&1
 exec 9> "${LOCK_FILE}"
-
 if ! flock -n 9; then
-    printf '%s bootstrap already running\n' "$(date --iso-8601=seconds)"
+    printf '%s bootstrap already running\n' "$(date --iso-8601=seconds)" >> "${LOG_FILE}" 2>&1
     exit 0
 fi
+
+rotate_log "${LOG_FILE}"
+exec >> "${LOG_FILE}" 2>&1
+
+write_state_file() {
+    local target="$1"
+    local content="$2"
+
+    if declare -F write_atomic_file >/dev/null 2>&1; then
+        write_atomic_file "${target}" "${content}"
+        return
+    fi
+
+    local tmp_file=''
+    mkdir -p -- "$(dirname -- "${target}")"
+    tmp_file="$(mktemp "${target}.tmp.XXXXXX")"
+    printf '%s' "${content}" > "${tmp_file}"
+    mv -f -- "${tmp_file}" "${target}"
+}
+
+wait_wineserver() {
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 5m flatpak_wine wineserver --wait
+    else
+        flatpak_wine wineserver --wait
+    fi
+}
+
+find_wxwork_host() {
+    local default_path="${WINEPREFIX_HOST}/drive_c/Program Files (x86)/WXWork/WXWork.exe"
+    if [[ -f "${default_path}" ]]; then
+        printf '%s\n' "${default_path}"
+        return 0
+    fi
+    find "${WINEPREFIX_HOST}/drive_c" -type f -iname 'WXWork.exe' -print -quit 2>/dev/null || true
+}
 
 on_error() {
     local exit_code="$?"
@@ -76,6 +109,7 @@ else
     fi
 
     if [[ ! -f "${WECOM_INSTALLER_HOST}" ]]; then
+        installer_part="${WECOM_INSTALLER_HOST}.part"
         curl \
             --fail \
             --location \
@@ -84,8 +118,18 @@ else
             --retry-all-errors \
             --retry-delay 10 \
             --connect-timeout 30 \
-            --output "${WECOM_INSTALLER_HOST}" \
+            --speed-limit 10240 \
+            --speed-time 60 \
+            --output "${installer_part}" \
             "${WECOM_URL}"
+        part_sha256="$(sha256sum "${installer_part}" | awk '{print $1}')"
+        if [[ "${part_sha256}" != "${WECOM_SHA256}" ]]; then
+            rm -f -- "${installer_part}"
+            printf 'installer SHA-256 mismatch: expected=%s actual=%s\n' \
+                "${WECOM_SHA256}" "${part_sha256}"
+            exit 2
+        fi
+        mv -f -- "${installer_part}" "${WECOM_INSTALLER_HOST}"
     fi
 
     actual_sha256="$(sha256sum "${WECOM_INSTALLER_HOST}" | awk '{print $1}')"
@@ -100,7 +144,7 @@ else
         flatpak_wine sh /app/share/wecom-portal-tests/configure-prefix.sh
     else
         flatpak_wine wineboot --update
-        flatpak_wine wineserver --wait
+        wait_wineserver
         winecfg_exit=0
         flatpak_wine winecfg -v win10 || winecfg_exit=$?
         if (( winecfg_exit != 0 )); then
@@ -115,16 +159,16 @@ else
         fi
         flatpak_wine wine reg.exe add 'HKCU\Software\Wine\X11 Driver' /v UseXIM /t REG_SZ /d Y /f
         flatpak_wine wine reg.exe add 'HKCU\Software\Wine\X11 Driver' /v InputStyle /t REG_SZ /d overthespot /f
-        flatpak_wine wineserver --wait
+        wait_wineserver
     fi
 fi
 
-program_host="$(find "${WINEPREFIX_HOST}/drive_c" -type f -iname 'WXWork.exe' -print -quit 2>/dev/null || true)"
+program_host="$(find_wxwork_host)"
 if [[ -z "${program_host}" && "${ACTIVE_FLATPAK_APP}" != "${DEEPIN_FLATPAK_APP}" ]]; then
     write_status "${STATUS_FILE}" "install-wecom" "${WECOM_VERSION}"
     flatpak_wine wine "${WECOM_INSTALLER_HOST}" /S
-    flatpak_wine wineserver --wait
-    program_host="$(find "${WINEPREFIX_HOST}/drive_c" -type f -iname 'WXWork.exe' -print -quit 2>/dev/null || true)"
+    wait_wineserver
+    program_host="$(find_wxwork_host)"
 fi
 
 if [[ -z "${program_host}" ]]; then
@@ -134,11 +178,10 @@ fi
 
 program_relative="${program_host#"${WINEPREFIX_HOST}/drive_c/"}"
 program_windows="C:\\$(printf '%s' "${program_relative}" | tr '/' '\\')"
-printf '%s\n' "${program_windows}" > "${STATE_DIR}/program.path"
-printf '%s\n' "${program_host}" > "${STATE_DIR}/program.host-path"
+write_state_file "${STATE_DIR}/program.path" "${program_windows}"$'\n'
+write_state_file "${STATE_DIR}/program.host-path" "${program_host}"$'\n'
 
 "${PROJECT_DIR}/scripts/install-user-integration.sh"
 
-flatpak kill "${ACTIVE_FLATPAK_APP}" 2>/dev/null || true
 write_status "${STATUS_FILE}" "complete" "${program_windows}"
 printf '%s bootstrap complete: %s\n' "$(date --iso-8601=seconds)" "${program_windows}"

@@ -9,6 +9,31 @@ XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${HOME}/.config}"
 INSTALL_ROOT="${WECOM_INSTALL_ROOT:-${XDG_DATA_HOME}/wecom-wine-flatpak}"
 SYSTEMD_USER_DIR="${XDG_CONFIG_HOME}/systemd/user"
 
+# 前置校验安装目录并防自拷贝，避免拷贝一半才失败或破坏宿主目录。
+if [[ "${INSTALL_ROOT}" != /* ]]; then
+    printf '安装目录必须是绝对路径：%s\n' "${INSTALL_ROOT}" >&2
+    exit 2
+fi
+resolved_install="$(realpath -m -- "${INSTALL_ROOT}")"
+resolved_source="$(realpath -m -- "${SOURCE_ROOT}")"
+for forbidden in / "$(realpath -m -- "${HOME}")" "$(realpath -m -- "${XDG_DATA_HOME}")" "$(realpath -m -- "${XDG_CONFIG_HOME}")"; do
+    if [[ "${resolved_install}" == "${forbidden}" ]]; then
+        printf '拒绝使用受保护路径作为安装目录：%s\n' "${INSTALL_ROOT}" >&2
+        exit 2
+    fi
+done
+if [[ "${resolved_install}" == "${resolved_source}" ]]; then
+    printf '源码目录与安装目录相同，无需原地覆盖：%s\n' "${INSTALL_ROOT}" >&2
+    exit 2
+fi
+
+if [[ "${WECOM_HOST_LOCK_HELD:-0}" != '1' ]]; then
+    lock_dir="${XDG_RUNTIME_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/wecom-flatpak-poc}"
+    mkdir -p -- "${lock_dir}"
+    exec 9> "${lock_dir}/wecom-host-integration-${UID}.lock"
+    flock 9
+fi
+
 install -d "${INSTALL_ROOT}" "${SYSTEMD_USER_DIR}"
 
 if [[ "${WECOM_SKIP_SYSTEMD_RELOAD:-0}" != '1' ]]; then
@@ -40,7 +65,9 @@ rm -f -- \
     "${INSTALL_ROOT}/scripts/install-kwin-rule.sh" \
     "${INSTALL_ROOT}/scripts/install-deepin-official-wecom.sh" \
     "${INSTALL_ROOT}/scripts/suppress-wecom-shadow.sh"
-"${INSTALL_ROOT}/scripts/remove-stale-kwin-rule.sh"
+if ! "${INSTALL_ROOT}/scripts/remove-stale-kwin-rule.sh"; then
+    printf '历史 KWin 规则清理跳过（不影响继续安装宿主集成）。\n' >&2
+fi
 
 install -m 644 "${SOURCE_ROOT}/README.md" "${INSTALL_ROOT}/README.md"
 install -m 644 "${SOURCE_ROOT}/TODO.md" "${INSTALL_ROOT}/TODO.md"
@@ -48,10 +75,6 @@ install -m 644 "${SOURCE_ROOT}/PACKAGING.md" "${INSTALL_ROOT}/PACKAGING.md"
 install -m 644 "${SOURCE_ROOT}/THIRD_PARTY.md" "${INSTALL_ROOT}/THIRD_PARTY.md"
 install -m 644 "${SOURCE_ROOT}/VERSION" "${INSTALL_ROOT}/VERSION"
 chmod +x "${INSTALL_ROOT}"/scripts/*.sh
-
-for unit_file in "${SOURCE_ROOT}"/systemd/*; do
-    install -m 644 "${unit_file}" "${SYSTEMD_USER_DIR}/$(basename "${unit_file}")"
-done
 
 WECOM_PROJECT_DIR="${INSTALL_ROOT}" \
     "${INSTALL_ROOT}/scripts/install-user-integration.sh"

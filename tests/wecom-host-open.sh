@@ -37,3 +37,25 @@ fi
 
 plain_result="$(run_fallback 'https://example.com/test')"
 [[ "${plain_result}" == 'https://example.com/test' ]]
+
+# 含空格宿主目录必须正确 percent-encode，避免 FileManager1/OpenURI 收到非法 URI。
+space_home_result="$(
+    HOME='/home/test user' \
+    FLATPAK_ID=io.github.loveyu.WeComWine.Deepin \
+    WINEPREFIX=/var/data/wine-wecom-deepin \
+    WECOM_GDBUS_COMMAND=/usr/bin/false \
+    WECOM_XDG_OPEN_COMMAND=/usr/bin/echo \
+        bash "${HOST_OPEN}" 'wecom-select:file:///C:/users/tester/file.txt'
+)"
+[[ "${space_home_result}" == \
+    'file:///home/test%20user/.var/app/io.github.loveyu.WeComWine.Deepin/data/wine-wecom-deepin/drive_c/users/tester' ]]
+
+# 拒绝越出 drive_c 的路径穿越和连字符开头的选项注入。
+if run_fallback 'wecom-select:file:///C:/../../../../etc/passwd' >/dev/null 2>&1; then
+    printf '越界 C: 路径不应被允许\n' >&2
+    exit 1
+fi
+if run_fallback '--help' >/dev/null 2>&1; then
+    printf '连字符开头的目标不应直接透传给 xdg-open\n' >&2
+    exit 1
+fi

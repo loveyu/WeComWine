@@ -7,35 +7,28 @@ source "${SCRIPT_DIR}/common.sh"
 source "${SCRIPT_DIR}/wecom-proxy-environment.sh"
 
 STATUS_FILE="${STATE_DIR}/app.status"
-LOCK_FILE="${STATE_DIR}/app.lock"
+LOCK_FILE="${WINEPREFIX_HOST}.launch.lock"
 INSTANCE_FILE="${STATE_DIR}/app.instance"
 PROGRAM_FILE="${STATE_DIR}/program.path"
 LOG_FILE="${LOG_DIR}/app.log"
 
+if [[ "${WECOM_LAUNCH_LOCK_HELD:-0}" != '1' ]]; then
+    mkdir -p -- "$(dirname -- "${LOCK_FILE}")"
+    exec 9> "${LOCK_FILE}"
+    if ! flock -n 9; then
+        printf '%s app already running lock=%s\n' \
+            "$(date --iso-8601=seconds)" "${LOCK_FILE}" >&2
+        exit 0
+    fi
+fi
+
+# 获锁后再轮转与重定向日志，避免重复启动实例把活跃进程正在写入的 app.log 移走。
 rotate_log "${LOG_FILE}"
 exec >> "${LOG_FILE}" 2>&1
-exec 9> "${LOCK_FILE}"
-
-if ! flock -n 9; then
-    write_status "${STATUS_FILE}" "already-running" "lock=${LOCK_FILE}"
-    exit 0
-fi
 
 if [[ ! -s "${PROGRAM_FILE}" ]]; then
     write_status "${STATUS_FILE}" "failed" "missing=${PROGRAM_FILE}"
     exit 4
-fi
-
-# The Deepin package has a Flatpak-exported desktop file whose direct launch
-# does not own this service's host lock.  Other runners briefly create helper
-# Flatpak instances while configuring RichEdit, so only apply this duplicate
-# check to the Deepin runner.
-if [[ "${ACTIVE_FLATPAK_APP}" == "${DEEPIN_FLATPAK_APP}" ]] && \
-   flatpak ps --columns=application 2>/dev/null | \
-       grep -Fxq "${ACTIVE_FLATPAK_APP}"; then
-    write_status "${STATUS_FILE}" "already-running" \
-        "flatpak=${ACTIVE_FLATPAK_APP}"
-    exit 0
 fi
 
 program_windows="$(<"${PROGRAM_FILE}")"
@@ -151,19 +144,23 @@ exec 8> "${INSTANCE_FILE}"
 FLATPAK_INSTANCE_ID_FD=8 \
     flatpak_wine_scaled "${wine_dpi}" sh -c '
         has_update_package() {
-            find "${WINEPREFIX}/drive_c/users" -type f \
-                -path "*/AppData/Roaming/Tencent/WXWork/Update/Update.exe" \
-                -print -quit | grep -q .
+            for candidate in "${WINEPREFIX}/drive_c/users"/*/AppData/Roaming/Tencent/WXWork/Update/Update.exe; do
+                [ -f "${candidate}" ] && return 0
+            done
+            return 1
         }
 
         # The host systemd launcher invokes Wine directly instead of the
-        # Flatpak default command. Keep prefix-local font fallback and
-        # received-attachment associations in sync on this path too.
+        # Flatpak default command. Keep prefix-local font fallback,
+        # graphics runtime markers and received-attachment associations in sync.
         if [ -x /app/share/wecom-deepin/configure-emoji-font.sh ]; then
             /app/share/wecom-deepin/configure-emoji-font.sh
         fi
         if [ -x /app/share/wecom-deepin/configure-host-file-open.sh ]; then
             /app/share/wecom-deepin/configure-host-file-open.sh
+        fi
+        if [ -x /app/share/wecom-deepin/prepare-runtime.sh ]; then
+            /app/share/wecom-deepin/prepare-runtime.sh
         fi
 
         update_pending=0
@@ -199,6 +196,10 @@ if kill -0 "${runner_pid}" 2>/dev/null; then
 fi
 wait "${runner_pid}"
 wine_exit_code="$?"
+# 若被 SIGTERM/SIGINT 打断 wait，继续等待子进程收尾后再清理。
+while kill -0 "${runner_pid}" 2>/dev/null; do
+    wait "${runner_pid}" || wine_exit_code="$?"
+done
 # Wine helpers such as wineserver and the Bugly crash handler can outlive the
 # main executable.  Stop only this launch's Flatpak instance so those helpers
 # cannot retain the prefix or lock, while independent builds and smoke tests

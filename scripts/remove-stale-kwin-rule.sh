@@ -41,7 +41,8 @@ reconfigure_kwin() {
     done
 }
 
-if [[ ! -f "${KWIN_RULES_PATH}" ]]; then
+if [[ ! -f "${KWIN_RULES_PATH}" ]] || \
+   ! grep -Fq "${RULE_ID}" "${KWIN_RULES_PATH}"; then
     printf '未发现历史 KWin 企业微信系统边框规则。\n'
     exit 0
 fi

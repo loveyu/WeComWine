@@ -24,8 +24,15 @@ exec 9> "${LOCK_FILE}"
 
 if ! flock -n 9; then
     printf '%s portal Wine build already running\n' "$(date --iso-8601=seconds)"
-    exit 0
+    exit 75
 fi
+
+prepare_dir=''
+partial_archive=''
+cleanup_build_tmp() {
+    rm -rf -- "${prepare_dir}" "${partial_archive}"
+}
+trap cleanup_build_tmp EXIT
 
 on_error() {
     local exit_code="$?"
@@ -66,9 +73,13 @@ if [[ -f "${SOURCE_ARCHIVE}" ]]; then
     fi
 fi
 if [[ ! -f "${SOURCE_ARCHIVE}" ]]; then
+    partial_archive="${SOURCE_ARCHIVE}.part.$$"
     curl --fail --location --continue-at - --retry 20 --retry-all-errors \
         --retry-delay 10 --connect-timeout 30 \
-        --output "${SOURCE_ARCHIVE}" "${PORTAL_WINE_URL}"
+        --output "${partial_archive}" "${PORTAL_WINE_URL}"
+    printf '%s  %s\n' "${PORTAL_WINE_SHA256}" "${partial_archive}" | sha256sum --check -
+    mv -f -- "${partial_archive}" "${SOURCE_ARCHIVE}"
+    partial_archive=''
 fi
 printf '%s  %s\n' "${PORTAL_WINE_SHA256}" "${SOURCE_ARCHIVE}" | sha256sum --check -
 
@@ -99,6 +110,7 @@ if [[ ! -f "${SOURCE_DIR}/.portal-patched" ]] || \
     done
     printf '%s\n' "${patch_signature}" > "${prepare_dir}/.portal-patched"
     mv "${prepare_dir}" "${SOURCE_DIR}"
+    prepare_dir=''
 fi
 
 write_status "${STATUS_FILE}" "initialize-appdir" "${PORTAL_FLATPAK_APP}"
