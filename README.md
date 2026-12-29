@@ -223,11 +223,13 @@ systemd override 中设置 `WECOM_MANAGE_TITLEBAR_OVERLAY=0` 关闭兼容处理�
 依赖宿主已有的 `xdotool`、`xprop`、`xwininfo` 和 coreutils `stdbuf`，工作区修正
 另需 `wmctrl`；缺失时自动降级，不阻止企业微信启动。
 
-打开或切回企业微信主窗口时，窗口集成服务会异步检查一次残留阴影，只对
-owner 句柄已经失效的 `PerryShadowWnd` 发送正常关闭请求 `WM_CLOSE`。关闭前
-重新核对 HWND、XID、进程和 owner 状态；同一次前台停留不会反复触发，检查
-不阻塞顶栏同步，最长运行 15 秒。自动清理依赖下面的查询工具和 coreutils
-`timeout`，缺失时跳过；设置 `WECOM_CLEANUP_SHADOW=0` 可关闭自动清理。
+打开、切回企业微信主窗口或从企业微信切离至外部应用，以及检测到受管无标题
+阴影对话框的 owner 窗口已不可见时，窗口集成服务都会异步检查一次残留阴影，
+只对 owner 句柄已经失效的 `PerryShadowWnd` 发送正常关闭请求 `WM_CLOSE`。
+关闭前重新核对 HWND、XID、进程和 owner 状态；同一次前台停留不反复触发，
+同一孤儿窗口在冷却期内不反复触发，检查不阻塞顶栏同步，最长运行 15 秒。
+自动清理依赖下面的查询工具和 coreutils `timeout`，缺失时跳过；设置
+`WECOM_CLEANUP_SHADOW=0` 可关闭自动清理。
 
 残留阴影也可通过 `scripts/inspect-wecom-shadow.sh` 只读识别，依赖宿主
 `flatpak`、`xwininfo` 和当前 X11 `DISPLAY`；从源码直接运行时另需

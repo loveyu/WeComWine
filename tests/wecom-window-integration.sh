@@ -30,14 +30,21 @@ case "${command_name}" in
         if [[ "${1:-}" == "-root" ]]; then
             printf '%s\n' \
                 '     0x2000002 (has no name): ("wxwork.exe" "wxwork.exe")  1921x42+0+0  +0+0'
+            if [[ -n "${MOCK_SHADOW_TREE_FILE:-}" && -s "${MOCK_SHADOW_TREE_FILE}" ]]; then
+                cat "${MOCK_SHADOW_TREE_FILE}"
+            fi
         elif [[ "${2:-}" == "0x2000002" ]]; then
-            cat <<'DETAILS'
+            overlay_map_state='IsViewable'
+            if [[ -n "${MOCK_OVERLAY_STATE_FILE:-}" && -f "${MOCK_OVERLAY_STATE_FILE}" ]]; then
+                overlay_map_state="$(cat "${MOCK_OVERLAY_STATE_FILE}")"
+            fi
+            cat <<DETAILS
   Absolute upper-left X:  0
   Absolute upper-left Y:  0
   Width: 1921
   Height: 42
   Depth: 32
-  Map State: IsViewable
+  Map State: ${overlay_map_state}
   Override Redirect State: yes
 DETAILS
         elif [[ "${2:-}" == "0x2000001" ]]; then
@@ -50,6 +57,20 @@ DETAILS
   Map State: IsViewable
   Override Redirect State: no
 DETAILS
+        elif [[ "${2:-}" == "0x2000004" ]]; then
+            owner_map_state='IsUnMapped'
+            if [[ -n "${MOCK_SHADOW_OWNER_STATE_FILE:-}" && -f "${MOCK_SHADOW_OWNER_STATE_FILE}" ]]; then
+                owner_map_state="$(cat "${MOCK_SHADOW_OWNER_STATE_FILE}")"
+            fi
+            cat <<DETAILS
+  Absolute upper-left X:  100
+  Absolute upper-left Y:  100
+  Width: 240
+  Height: 414
+  Depth: 24
+  Map State: ${owner_map_state}
+  Override Redirect State: yes
+DETAILS
         else
             exit 1
         fi
@@ -58,12 +79,24 @@ DETAILS
         if [[ "${1:-}" == "-spy" ]]; then
             exec cat "${MOCK_EVENT_FIFO}"
         elif [[ "${1:-}" == "-root" ]]; then
-            if [[ -n "${MOCK_ACTIVE_FILE:-}" ]]; then
-                active_window="$(cat "${MOCK_ACTIVE_FILE}")"
-            else
-                active_window="${MOCK_ACTIVE_WINDOW:-0x2000001}"
-            fi
-            printf '_NET_ACTIVE_WINDOW(WINDOW): window id # %s\n' "${active_window}"
+            shift
+            for prop_name in "$@"; do
+                if [[ "${prop_name}" == "_NET_ACTIVE_WINDOW" ]]; then
+                    if [[ -n "${MOCK_ACTIVE_FILE:-}" ]]; then
+                        active_window="$(cat "${MOCK_ACTIVE_FILE}")"
+                    else
+                        active_window="${MOCK_ACTIVE_WINDOW:-0x2000001}"
+                    fi
+                    printf '_NET_ACTIVE_WINDOW(WINDOW): window id # %s\n' "${active_window}"
+                elif [[ "${prop_name}" == "_NET_CLIENT_LIST_STACKING" ]]; then
+                    if [[ -n "${MOCK_CLIENT_LIST_FILE:-}" && -f "${MOCK_CLIENT_LIST_FILE}" ]]; then
+                        client_list="$(cat "${MOCK_CLIENT_LIST_FILE}")"
+                    else
+                        client_list="${MOCK_CLIENT_LIST:-0x2000001}"
+                    fi
+                    printf '_NET_CLIENT_LIST_STACKING(WINDOW): window id # %s\n' "${client_list}"
+                fi
+            done
         elif [[ "${2:-}" == "0x2000002" ]]; then
             cat <<'PROPERTIES'
 WM_CLASS(STRING) = "wxwork.exe", "wxwork.exe"
@@ -73,6 +106,24 @@ WM_HINTS(WM_HINTS):
 _NET_WM_WINDOW_TYPE(ATOM) = _NET_WM_WINDOW_TYPE_DIALOG
 _NET_WM_STATE:  not found.
 WM_TRANSIENT_FOR(WINDOW): window id # 0x2000001
+PROPERTIES
+        elif [[ "${2:-}" == "0x2000003" ]]; then
+            cat <<'PROPERTIES'
+WM_CLASS(STRING) = "wxwork.exe", "com.qq.weixin.work.deepin"
+_NET_WM_NAME(UTF8_STRING) =
+WM_HINTS(WM_HINTS):
+        Client accepts input or input focus: False
+_NET_WM_WINDOW_TYPE(ATOM) = _NET_WM_WINDOW_TYPE_DIALOG
+_NET_WM_STATE:  not found.
+WM_TRANSIENT_FOR(WINDOW): window id # 0x2000004
+PROPERTIES
+        elif [[ "${2:-}" == "0x2000005" ]]; then
+            cat <<'PROPERTIES'
+WM_CLASS(STRING) = "wxwork.exe", "com.qq.weixin.work.deepin"
+_NET_WM_NAME(UTF8_STRING) = "预览"
+_NET_WM_WINDOW_TYPE(ATOM) = _NET_WM_WINDOW_TYPE_NORMAL
+_NET_WM_STATE(ATOM) =
+WM_TRANSIENT_FOR:  not found.
 PROPERTIES
         elif [[ "${2:-}" == "0x2000001" ]]; then
             printf 'WM_CLASS(STRING) = "%s", "%s"\n' \
@@ -92,6 +143,13 @@ PROPERTIES
         ;;
     wmctrl|xdotool)
         printf '%s %s\n' "${command_name}" "$*" >> "${MOCK_CALL_LOG}"
+        if [[ "${command_name}" == "xdotool" && -n "${MOCK_OVERLAY_STATE_FILE:-}" ]]; then
+            if [[ "${1:-}" == "windowunmap" && "${2:-}" == "0x2000002" ]]; then
+                printf 'IsUnMapped\n' > "${MOCK_OVERLAY_STATE_FILE}"
+            elif [[ "${1:-}" == "windowmap" && "${2:-}" == "0x2000002" ]]; then
+                printf 'IsViewable\n' > "${MOCK_OVERLAY_STATE_FILE}"
+            fi
+        fi
         ;;
     *)
         exit 127
@@ -136,14 +194,24 @@ printf '企业微信最大化工作区修正测试通过。\n'
 # must never query or close windows in the real desktop session.
 manager_dir="${fixture_root}/manager"
 cleanup_log="${fixture_root}/cleanup.log"
+tooltip_log="${fixture_root}/tooltip.log"
 mkdir -p "${manager_dir}"
 cp "${SOURCE_ROOT}/scripts/manage-wecom-titlebar-overlay.sh" "${manager_dir}/"
 cat > "${manager_dir}/inspect-wecom-shadow.sh" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
+if [[ -n "${MOCK_CLEANUP_DELAY_FILE:-}" && -s "${MOCK_CLEANUP_DELAY_FILE}" ]]; then
+    sleep "$(cat "${MOCK_CLEANUP_DELAY_FILE}")"
+fi
 printf '%s\n' "$*" >> "${MOCK_CLEANUP_LOG}"
 EOF
 chmod +x "${manager_dir}/inspect-wecom-shadow.sh"
+cat > "${manager_dir}/cleanup-wecom-stuck-tooltip.sh" <<'EOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+printf 'tooltip-cleanup\n' >> "${MOCK_TOOLTIP_LOG}"
+EOF
+chmod +x "${manager_dir}/cleanup-wecom-stuck-tooltip.sh"
 
 run_activation_check() {
     MOCK_CALL_LOG="${call_log}" \
@@ -182,41 +250,131 @@ wait_for_line() {
 }
 
 active_file="${fixture_root}/active-window"
+client_list_file="${fixture_root}/client-list"
+shadow_tree_file="${fixture_root}/shadow-tree"
+shadow_owner_state_file="${fixture_root}/shadow-owner-state"
+overlay_state_file="${fixture_root}/overlay-state"
+cleanup_delay_file="${fixture_root}/cleanup-delay"
 event_fifo="${fixture_root}/events"
 printf '0x2000001\n' > "${active_file}"
+printf '0x2000001\n' > "${client_list_file}"
+printf '' > "${shadow_tree_file}"
+printf 'IsViewable\n' > "${shadow_owner_state_file}"
+printf 'IsViewable\n' > "${overlay_state_file}"
+printf '' > "${cleanup_delay_file}"
 printf '' > "${call_log}"
+printf '' > "${tooltip_log}"
 mkfifo "${event_fifo}"
 exec 9<> "${event_fifo}"
 MOCK_CALL_LOG="${call_log}" \
 MOCK_CLEANUP_LOG="${cleanup_log}" \
+MOCK_TOOLTIP_LOG="${tooltip_log}" \
 MOCK_ACTIVE_FILE="${active_file}" \
+MOCK_CLIENT_LIST_FILE="${client_list_file}" \
+MOCK_SHADOW_TREE_FILE="${shadow_tree_file}" \
+MOCK_SHADOW_OWNER_STATE_FILE="${shadow_owner_state_file}" \
+MOCK_OVERLAY_STATE_FILE="${overlay_state_file}" \
+MOCK_CLEANUP_DELAY_FILE="${cleanup_delay_file}" \
 MOCK_EVENT_FIFO="${event_fifo}" \
 MOCK_FULLSCREEN=0 \
 WECOM_CLEANUP_SHADOW=1 \
+WECOM_ORPHAN_SHADOW_COOLDOWN_SECONDS=2 \
 PATH="${mock_bin}:${PATH}" \
     bash "${manager_dir}/manage-wecom-titlebar-overlay.sh" \
     > "${fixture_root}/activation-events.log" &
 manager_pid=$!
 wait_for_line '--cleanup' "${cleanup_log}"
 
+wait_for_count() {
+    local expected="$1"
+    local path="$2"
+
+    for _attempt in {1..100}; do
+        if [[ -f "${path}" && "$(wc -l < "${path}")" == "${expected}" ]]; then
+            return 0
+        fi
+        sleep 0.05
+    done
+    printf '等待计数超时：path=%s expected=%s actual=%s\n' \
+        "${path}" "${expected}" "$(wc -l < "${path}" 2>/dev/null || printf 0)" >&2
+    return 1
+}
+
 # Duplicate notifications and fallback scans during one foreground stay do
-# not start another cleanup. Switching away and back starts a fresh check.
+# not start another cleanup.
 printf 'same-active-window\n' >&9
 sleep 3
 [[ "$(wc -l < "${cleanup_log}")" == 1 ]]
+
+# Staying inside WeCom while a managed shadow's owner is still visible does not
+# trigger cleanup; once the owner becomes unmapped, cleanup runs once, stays
+# quiet within cooldown, and retries after cooldown if still lingering.
+printf '     0x2000003 (has no name): ("wxwork.exe" "com.qq.weixin.work.deepin")  312x486+64+64  +64+64\n' \
+    > "${shadow_tree_file}"
+printf '0x2000001, 0x2000003\n' > "${client_list_file}"
+printf 'shadow-opened\n' >&9
+sleep 1
+[[ "$(wc -l < "${cleanup_log}")" == 1 ]]
+
+printf 'IsUnMapped\n' > "${shadow_owner_state_file}"
+printf 'menu-closed\n' >&9
+wait_for_count 2 "${cleanup_log}"
+sleep 0.6
+[[ "$(wc -l < "${cleanup_log}")" == 2 ]]
+
+# Cooldown expiry retries an unclosed orphan shadow.
+wait_for_count 3 "${cleanup_log}"
+
+# Once the shadow leaves the client list, its dedup entry clears so a fresh
+# orphan instance triggers immediately without waiting for cooldown.
+printf '' > "${shadow_tree_file}"
+printf '0x2000001\n' > "${client_list_file}"
+printf 'shadow-cleared\n' >&9
+sleep 0.7
+printf '     0x2000003 (has no name): ("wxwork.exe" "com.qq.weixin.work.deepin")  312x486+64+64  +64+64\n' \
+    > "${shadow_tree_file}"
+printf '0x2000001, 0x2000003\n' > "${client_list_file}"
+printf 'shadow-reappeared\n' >&9
+wait_for_count 4 "${cleanup_log}"
+
+printf '' > "${shadow_tree_file}"
+printf '0x2000001\n' > "${client_list_file}"
+printf 'shadow-cleared-again\n' >&9
+sleep 0.7
+
+# Moving focus from WeCom main window to a WeCom subwindow (e.g. preview)
+# hides the maximized titlebar overlay but must NOT trigger focus-leave
+# tooltip/shadow cleanup. Leaving the subwindow to an external app must
+# trigger both tooltip and shadow cleanup.
+printf '0x2000005\n' > "${active_file}"
+printf 'wecom-subwindow-active\n' >&9
+wait_for_line 'xdotool windowunmap 0x2000002' "${call_log}"
+sleep 0.7
+[[ "$(wc -l < "${cleanup_log}")" == 4 ]]
+[[ "$(wc -l < "${tooltip_log}")" == 0 ]]
+
 printf '0x0\n' > "${active_file}"
 printf 'other-active-window\n' >&9
-wait_for_line 'xdotool windowunmap 0x2000002' "${call_log}"
+wait_for_count 5 "${cleanup_log}"
+wait_for_count 1 "${tooltip_log}"
+
+# Switching back to WeCom main window restores the overlay and runs cleanup.
+# If an orphan shadow appears while that cleanup is still running, it must not
+# be marked checked prematurely and must trigger once the running check finishes.
+printf '0.6\n' > "${cleanup_delay_file}"
 printf '0x2000001\n' > "${active_file}"
 printf 'wecom-active-window\n' >&9
-for _attempt in {1..100}; do
-    [[ "$(wc -l < "${cleanup_log}")" == 2 ]] && break
-    sleep 0.05
-done
-[[ "$(wc -l < "${cleanup_log}")" == 2 ]]
+wait_for_line 'xdotool windowmap 0x2000002' "${call_log}"
+printf '     0x2000003 (has no name): ("wxwork.exe" "com.qq.weixin.work.deepin")  312x486+64+64  +64+64\n' \
+    > "${shadow_tree_file}"
+printf '0x2000001, 0x2000003\n' > "${client_list_file}"
+printf 'orphan-while-busy\n' >&9
+wait_for_count 6 "${cleanup_log}"
+printf '' > "${cleanup_delay_file}"
+wait_for_count 7 "${cleanup_log}"
 kill "${manager_pid}"
 wait "${manager_pid}"
 manager_pid=''
 exec 9>&-
 
-printf '企业微信主窗口激活清理触发测试通过。\n'
+printf '企业微信主窗口激活、子窗切换、失焦与孤儿阴影清理触发测试通过。\n'

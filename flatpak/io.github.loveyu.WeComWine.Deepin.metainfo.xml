@@ -28,6 +28,12 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="20261229.1-5.0.7.6005deepin11" date="2026-12-29">
+      <description>
+        <p>Trigger residual WeCom shadow cleanup on focus leave and when managed shadow dialogs lose their visible owner window, add cooldown retries, distinguish WeCom subwindows from external apps, and cut idle polling forks.</p>
+        <p xml:lang="zh-CN">补齐切离企业微信及受管孤儿阴影 owner 不可见时的残留阴影清理并增加冷却重试，区分企业微信子窗口与外部应用焦点切换，同时合并根属性与窗口树扫描以显著降低常驻轮询 CPU 占用。</p>
+      </description>
+    </release>
     <release version="20261218.5-5.0.7.6005deepin11" date="2026-12-18">
       <description>
         <p>Bridge images copied inside WeCom to host Wayland/X11 clipboard by resolving sandbox cache URIs to host drive_c files and republishing lossless image/png alongside non-INCR image/bmp.</p>

@@ -7,6 +7,7 @@ export LC_ALL=C
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly ACTIVE_WINDOW_PROPERTY="_NET_ACTIVE_WINDOW"
 readonly CLIENT_LIST_PROPERTY="_NET_CLIENT_LIST_STACKING"
+readonly ORPHAN_SHADOW_COOLDOWN_SECONDS="${WECOM_ORPHAN_SHADOW_COOLDOWN_SECONDS:-30}"
 event_pid=''
 cleanup_started=0
 wmctrl_available=0
@@ -15,9 +16,12 @@ shadow_cleanup_pid=''
 tooltip_cleanup_available=0
 tooltip_cleanup_pid=''
 last_active_window=''
+last_wecom_subwindow=''
+last_wecom_active=0
 last_non_wecom_active_window=''
 last_scan_found_wecom=0
 declare -A hidden_windows=()
+declare -A checked_orphan_shadows=()
 
 log() {
     printf '%s titlebar-overlay-manager: %s\n' \
@@ -117,10 +121,33 @@ titlebar_owner() {
     printf '%s %s %s\n' "${owner_id}" "${overlay_map_state}" "${owner_fullscreen}"
 }
 
-active_window() {
+root_window_state() {
     local output=''
-    output="$(xprop -root "${ACTIVE_WINDOW_PROPERTY}" 2>/dev/null || true)"
-    awk 'match($0, /0x[0-9a-fA-F]+/) { print substr($0, RSTART, RLENGTH); exit }' <<< "${output}"
+
+    output="$(xprop -root "${ACTIVE_WINDOW_PROPERTY}" "${CLIENT_LIST_PROPERTY}" 2>/dev/null || true)"
+    awk '
+        /^_NET_ACTIVE_WINDOW\(/ {
+            if (match($0, /0x[0-9a-fA-F]+/)) {
+                print "A", substr($0, RSTART, RLENGTH)
+            }
+            next
+        }
+        /^_NET_CLIENT_LIST_STACKING\(/ {
+            line = $0
+            while (match(line, /0x[0-9a-fA-F]+/)) {
+                print "C", tolower(substr(line, RSTART, RLENGTH))
+                line = substr(line, RSTART + RLENGTH)
+            }
+        }
+    ' <<< "${output}"
+}
+
+is_window_viewable() {
+    local window_id="$1"
+    local details=''
+
+    details="$(xwininfo -id "${window_id}" 2>/dev/null)" || return 1
+    [[ "${details}" == *"Map State: IsViewable"* ]]
 }
 
 restore_maximized_work_area() {
@@ -139,10 +166,20 @@ restore_maximized_work_area() {
 sync_window() {
     local window_id="$1"
     local current_active_window="$2"
+    local cached_owner="${hidden_windows[${window_id}]:-}"
     local owner_info=''
     local owner_id=''
     local map_state=''
     local owner_fullscreen=0
+
+    # 未映射的顶栏在无需恢复（未在 hidden_windows 或主窗口不在前台）时直接短路，
+    # 避免空闲态与服务重启后每轮重复执行十余次属性探测 fork。
+    if [[ -z "${cached_owner}" || \
+          "${current_active_window,,}" != "${cached_owner,,}" ]]; then
+        if ! is_window_viewable "${window_id}"; then
+            return 0
+        fi
+    fi
 
     owner_info="$(titlebar_owner "${window_id}")" || {
         unset 'hidden_windows['"${window_id}"']'
@@ -180,78 +217,172 @@ trigger_tooltip_cleanup() {
     tooltip_cleanup_pid=$!
 }
 
-trigger_shadow_cleanup() {
-    local current_active_window="$1"
-    local properties=''
-    local was_wecom_active=0
+run_shadow_cleanup() {
+    local reason="$1"
 
-    [[ "${current_active_window}" != "${last_active_window}" ]] || return 0
-    if [[ -n "${last_active_window}" ]]; then
-        was_wecom_active=1
-    fi
-    # A new active window may publish its hints after the activation event.
-    # Cache confirmed non-WeCom windows so idle scans do not re-query xprop.
-    last_active_window=''
-    if (( was_wecom_active != 0 )); then
-        trigger_tooltip_cleanup
-    fi
-    (( shadow_cleanup_available != 0 )) || return 0
-    [[ -n "${current_active_window}" && "${current_active_window}" != '0x0' ]] || {
-        last_non_wecom_active_window="${current_active_window}"
-        return 0
-    }
-    [[ "${current_active_window}" != "${last_non_wecom_active_window}" ]] || return 0
-    properties="$(window_properties "${current_active_window}")" || return 0
-    if ! grep -Eqi '^WM_CLASS\(STRING\) = "wxwork\.exe", "(wxwork\.exe|Wine|com\.qq\.weixin\.work\.deepin)"$' \
-        <<< "${properties}" || \
-       ! grep -Eq '^_NET_WM_NAME\([^)]*\) = "企业微信"$' \
-        <<< "${properties}" || \
-       ! grep -Eq '^_NET_WM_WINDOW_TYPE.*_NET_WM_WINDOW_TYPE_NORMAL' \
-        <<< "${properties}"; then
-        # 已有 WM_CLASS 的明确非企微窗口缓存跳过，避免每轮空载重复 fork xprop。
-        if grep -Fq 'WM_CLASS(' <<< "${properties}"; then
-            last_non_wecom_active_window="${current_active_window}"
-        fi
-        return 0
-    fi
-    last_non_wecom_active_window=''
-
-    # Coalesce activations while the previous check is running. Keep the
-    # titlebar event loop responsive while the Wine helper starts and checks.
+    (( shadow_cleanup_available != 0 )) || return 1
+    # 合并短时间内的多次触发，避免同时拉起多个 Wine 查询进程阻塞主循环。
     if [[ -n "${shadow_cleanup_pid}" ]]; then
         if kill -0 "${shadow_cleanup_pid}" 2>/dev/null; then
-            return 0
+            return 1
         fi
         wait "${shadow_cleanup_pid}" 2>/dev/null || true
     fi
-    last_active_window="${current_active_window}"
-    log "shadow-cleanup triggered owner=${current_active_window}"
+    log "shadow-cleanup triggered ${reason}"
     timeout -k 5s 15s "${SCRIPT_DIR}/inspect-wecom-shadow.sh" --cleanup &
     shadow_cleanup_pid=$!
+    return 0
+}
+
+trigger_shadow_cleanup() {
+    local current_active_window="$1"
+    local properties=''
+
+    if [[ -n "${last_active_window}" && "${current_active_window}" == "${last_active_window}" ]]; then
+        return 0
+    fi
+    if [[ -n "${last_wecom_subwindow}" && "${current_active_window}" == "${last_wecom_subwindow}" ]]; then
+        return 0
+    fi
+    if (( last_wecom_active == 0 )) && [[ "${current_active_window}" == "${last_non_wecom_active_window}" ]]; then
+        return 0
+    fi
+
+    if [[ -z "${current_active_window}" || "${current_active_window}" == '0x0' ]]; then
+        last_active_window=''
+        last_wecom_subwindow=''
+        last_non_wecom_active_window="${current_active_window}"
+        if (( last_wecom_active != 0 )); then
+            last_wecom_active=0
+            trigger_tooltip_cleanup
+            run_shadow_cleanup 'reason=focus-leave' || true
+        fi
+        return 0
+    fi
+
+    properties="$(window_properties "${current_active_window}")" || return 0
+    if ! grep -Eqi '^WM_CLASS\(STRING\) = "wxwork\.exe", "(wxwork\.exe|Wine|com\.qq\.weixin\.work\.deepin)"$' \
+        <<< "${properties}"; then
+        last_active_window=''
+        last_wecom_subwindow=''
+        # 已有 WM_CLASS 的明确非企微窗口缓存跳过，避免每轮空载重复 fork xprop。
+        if grep -Fq 'WM_CLASS(' <<< "${properties}"; then
+            last_non_wecom_active_window="${current_active_window}"
+        else
+            last_non_wecom_active_window=''
+        fi
+        if (( last_wecom_active != 0 )); then
+            last_wecom_active=0
+            trigger_tooltip_cleanup
+            run_shadow_cleanup 'reason=focus-leave' || true
+        fi
+        return 0
+    fi
+
+    last_non_wecom_active_window=''
+    last_wecom_active=1
+    if grep -Eq '^_NET_WM_NAME\([^)]*\) = "企业微信"$' <<< "${properties}" && \
+       grep -Eq '^_NET_WM_WINDOW_TYPE.*_NET_WM_WINDOW_TYPE_NORMAL' <<< "${properties}"; then
+        last_wecom_subwindow=''
+        last_active_window="${current_active_window}"
+        run_shadow_cleanup "owner=${current_active_window}" || true
+    else
+        # 仍在企业微信进程的子窗口（如预览/全局搜索/独立聊天窗）内，不误判为离开企业微信。
+        last_active_window=''
+        last_wecom_subwindow="${current_active_window}"
+    fi
+}
+
+check_orphan_shadow() {
+    local window_id="$1"
+    local window_key="${window_id,,}"
+    local properties=''
+    local owner_id=''
+    local last_checked=''
+
+    (( shadow_cleanup_available != 0 )) || return 0
+    properties="$(window_properties "${window_id}")" || return 0
+    grep -Eqi '^WM_CLASS\(STRING\) = "wxwork\.exe", "(wxwork\.exe|Wine|com\.qq\.weixin\.work\.deepin)"$' \
+        <<< "${properties}" || return 0
+    grep -Eq '^_NET_WM_NAME\([^)]*\) = *$' \
+        <<< "${properties}" || return 0
+    grep -Eq '^_NET_WM_WINDOW_TYPE.*_NET_WM_WINDOW_TYPE_DIALOG' \
+        <<< "${properties}" || return 0
+    grep -Fq 'Client accepts input or input focus: False' \
+        <<< "${properties}" || return 0
+
+    owner_id="$(awk '/^WM_TRANSIENT_FOR/ { print $NF; exit }' \
+        <<< "${properties}")"
+    [[ "${owner_id}" =~ ^0x[0-9a-fA-F]+$ ]] || return 0
+
+    if is_window_viewable "${owner_id}"; then
+        unset 'checked_orphan_shadows['"${window_key}"']'
+        return 0
+    fi
+
+    last_checked="${checked_orphan_shadows[${window_key}]:-}"
+    if [[ -n "${last_checked}" ]] && \
+       (( SECONDS - last_checked < ORPHAN_SHADOW_COOLDOWN_SECONDS )); then
+        return 0
+    fi
+
+    # 仅在实际启动新清理进程后记为已检，避免被旧清理进程合并跳过而漏清；
+    # 超过冷却时间允许重检，覆盖 owner-hidden -> owner-invalid 过渡态或瞬时失败。
+    if run_shadow_cleanup "orphan-shadow=${window_id} owner=${owner_id}"; then
+        checked_orphan_shadows["${window_key}"]="${SECONDS}"
+    fi
 }
 
 scan_windows() {
     local current_active_window=''
     local window_tree=''
+    local kind=''
     local window_id=''
+    local window_key=''
     local cached_window_id=''
     local found_wecom=0
     local -A active_windows=()
+    local -A managed_clients=()
+    local -a orphan_candidates=()
 
-    current_active_window="$(active_window)"
+    while IFS=' ' read -r kind window_id; do
+        case "${kind}" in
+            A) current_active_window="${window_id}" ;;
+            C) [[ -n "${window_id}" ]] && managed_clients["${window_id}"]=1 ;;
+        esac
+    done < <(root_window_state)
+
+    for window_key in "${!checked_orphan_shadows[@]}"; do
+        if [[ -z "${managed_clients[${window_key}]:-}" ]]; then
+            unset 'checked_orphan_shadows['"${window_key}"']'
+        fi
+    done
+
     window_tree="$(xwininfo -root -tree 2>/dev/null || true)"
-    while IFS= read -r window_id; do
+    while IFS=' ' read -r kind window_id; do
         [[ -n "${window_id}" ]] || continue
-        found_wecom=1
-        active_windows["${window_id}"]=1
-        sync_window "${window_id}" "${current_active_window}"
+        if [[ "${kind}" == 'T' ]]; then
+            found_wecom=1
+            active_windows["${window_id}"]=1
+            sync_window "${window_id}" "${current_active_window}"
+        elif [[ "${kind}" == 'U' ]]; then
+            window_key="${window_id,,}"
+            if [[ -n "${managed_clients[${window_key}]:-}" ]]; then
+                found_wecom=1
+                orphan_candidates+=("${window_id}")
+            fi
+        fi
     done < <(awk '
         tolower($0) ~ /\(has no name\): \("wxwork\.exe" "(wxwork\.exe|wine|com\.qq\.weixin\.work\.deepin)"\)/ {
+            id = $1
+            if (!seen_u[id]++) print "U", id
             split($7, dimensions, "x")
             if (dimensions[1] + 0 > 400 && dimensions[2] + 0 >= 24 &&
-                dimensions[2] + 0 <= 96) print $1
+                dimensions[2] + 0 <= 96 && !seen_t[id]++) {
+                print "T", id
+            }
         }
-    ' <<< "${window_tree}" | sort -u)
+    ' <<< "${window_tree}")
 
     for cached_window_id in "${!hidden_windows[@]}"; do
         if [[ -z "${active_windows[${cached_window_id}]:-}" ]]; then
@@ -259,7 +390,10 @@ scan_windows() {
         fi
     done
     trigger_shadow_cleanup "${current_active_window}"
-    if (( found_wecom != 0 )) || [[ -n "${last_active_window}" ]]; then
+    for window_id in "${orphan_candidates[@]}"; do
+        check_orphan_shadow "${window_id}"
+    done
+    if (( found_wecom != 0 )) || (( last_wecom_active != 0 )); then
         last_scan_found_wecom=1
     else
         last_scan_found_wecom=0
