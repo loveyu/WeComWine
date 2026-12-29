@@ -20,6 +20,11 @@ case "$(basename "$0")" in
     xwininfo)
         printf '  Map State: IsViewable\n'
         ;;
+    xprop)
+        if [[ -n "${MOCK_CLIENT_LIST:-}" ]]; then
+            printf '_NET_CLIENT_LIST_STACKING(WINDOW): window id # %s\n' "${MOCK_CLIENT_LIST}"
+        fi
+        ;;
     flatpak)
         if [[ "$1" == 'ps' ]]; then
             printf '42\tio.github.loveyu.WeComWine.Deepin\n'
@@ -35,6 +40,9 @@ case "$(basename "$0")" in
                 if [[ "$*" == *' --close '* ]]; then
                     printf '%s %s\n' "${@: -2:1}" "${@: -1}" >> "${MOCK_CLOSE_LOG}"
                     printf '%s\n' "${MOCK_CLOSE_RESULT-close-requested}"
+                elif [[ "$*" == *' --cleanup-xids '* ]]; then
+                    printf '%s\n' "$*" >> "${MOCK_CLOSE_LOG}"
+                    cat "${MOCK_SINGLE_PASS_FILE}"
                 else
                     cat "${MOCK_SCAN_FILE}"
                 fi
@@ -52,7 +60,7 @@ case "$(basename "$0")" in
 esac
 EOF
 chmod +x "${fixture_root}/bin/mock-command"
-for command_name in flatpak xwininfo i686-w64-mingw32-gcc; do
+for command_name in flatpak xwininfo xprop i686-w64-mingw32-gcc; do
     ln -s mock-command "${fixture_root}/bin/${command_name}"
 done
 
@@ -96,5 +104,25 @@ printf '' > "${scan_file}"
 run_inspect --cleanup
 [[ "${status}" == 2 ]]
 grep -Fq 'Wine 窗口查询未完成' "${fixture_root}/stderr"
+
+# When _NET_CLIENT_LIST_STACKING reports viewable managed XIDs, --cleanup runs
+# in a single Wine invocation via --cleanup-xids instead of spawning a second
+# --close process.
+single_pass_file="${fixture_root}/single-pass.txt"
+cat > "${single_pass_file}" <<'EOF'
+0x2000002 0x100be 344 0x88cf049a 822 1311 312 583 owner-invalid
+close-requested 0x2000002 0x100be owner-invalid
+0x2000003 0x100c0 344 0x100b8 100 100 504 504 owner-hidden
+scan-complete
+EOF
+rm -f -- "${close_log}"
+MOCK_CLIENT_LIST='0x2000002, 0x2000003' \
+MOCK_SINGLE_PASS_FILE="${single_pass_file}" \
+    run_inspect --cleanup
+[[ "${status}" == 0 ]]
+grep -Fq -- '--cleanup-xids 0x2000002 0x2000003' "${close_log}"
+[[ "$(wc -l < "${close_log}")" == 1 ]]
+grep -Fxq '发现 2 个残留阴影窗口。' "${fixture_root}/stdout"
+grep -Fxq 'shadow-cleanup: close-requested=1' "${fixture_root}/stdout"
 
 printf '企业微信残留阴影清理和结果校验测试通过。\n'

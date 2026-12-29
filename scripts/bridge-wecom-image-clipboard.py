@@ -218,7 +218,16 @@ def write_status(status_file: Path, stage: str, detail: str = "") -> None:
         f"stage={stage}\n"
         f"detail={detail}\n"
     )
-    status_file.write_text(content, encoding="utf-8")
+    tmp_file = status_file.parent / f".{status_file.name}.tmp.{os.getpid()}"
+    try:
+        tmp_file.write_text(content, encoding="utf-8")
+        os.replace(tmp_file, status_file)
+    except OSError:
+        try:
+            tmp_file.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def select_image_mime(mime_types: list[str] | set[str]) -> str | None:

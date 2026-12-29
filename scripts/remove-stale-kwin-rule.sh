@@ -11,7 +11,7 @@ readonly BACKUP_DIR="${XDG_STATE_HOME}/wecom-flatpak-poc/backups"
 readonly BACKUP_FILE="${BACKUP_DIR}/kwinrulesrc.before-stale-system-frame-removal"
 
 read_rule_list() {
-    kreadconfig6 --file "${KWIN_RULES_FILE}" \
+    kreadconfig6 --file "${KWIN_RULES_PATH}" \
         --group General --key rules 2>/dev/null || true
 }
 
@@ -25,6 +25,11 @@ reconfigure_kwin() {
     local qdbus_command=''
     local variable=''
     local value=''
+
+    if [[ "${WECOM_SKIP_KWIN_RECONFIGURE:-0}" == "1" || \
+          "${WECOM_SKIP_SYSTEMD_RELOAD:-0}" == "1" ]]; then
+        return 0
+    fi
 
     for variable in DISPLAY DBUS_SESSION_BUS_ADDRESS; do
         [[ -n "${!variable:-}" ]] && continue
@@ -69,18 +74,18 @@ filtered_list="$(tr ',' '\n' <<< "${rule_list}" | \
     awk -v rule_id="${RULE_ID}" 'NF && $0 != rule_id' | \
     paste -sd, - || true)"
 if [[ -n "${filtered_list}" ]]; then
-    kwriteconfig6 --file "${KWIN_RULES_FILE}" \
+    kwriteconfig6 --file "${KWIN_RULES_PATH}" \
         --group General --key rules "${filtered_list}"
 else
-    kwriteconfig6 --file "${KWIN_RULES_FILE}" \
+    kwriteconfig6 --file "${KWIN_RULES_PATH}" \
         --group General --key rules --delete ''
 fi
-kwriteconfig6 --file "${KWIN_RULES_FILE}" \
+kwriteconfig6 --file "${KWIN_RULES_PATH}" \
     --group General --key count "$(rule_list_count "${filtered_list}")"
 
 for key in Description Enabled wmclass wmclassmatch wmclasscomplete \
     title titlematch noborder noborderrule; do
-    kwriteconfig6 --file "${KWIN_RULES_FILE}" \
+    kwriteconfig6 --file "${KWIN_RULES_PATH}" \
         --group "${RULE_ID}" --key "${key}" --delete ''
 done
 

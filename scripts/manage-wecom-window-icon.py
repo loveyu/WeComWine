@@ -17,9 +17,31 @@ from pathlib import Path
 
 
 FALLBACK_RESCAN_INTERVAL_SECONDS = 5.0
+EVENT_PROPERTY_NOTIFY = 28
 PROPERTY_CHANGE_MASK = 1 << 22
 DESKTOP_FILE_ID = b"io.github.loveyu.WeComWine"
 ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
+
+
+class XPropertyEvent(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("serial", ctypes.c_ulong),
+        ("send_event", ctypes.c_int),
+        ("display", ctypes.c_void_p),
+        ("window", ctypes.c_ulong),
+        ("atom", ctypes.c_ulong),
+        ("time", ctypes.c_ulong),
+        ("state", ctypes.c_int),
+    ]
+
+
+class XEvent(ctypes.Union):
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("xproperty", XPropertyEvent),
+        ("pad", ctypes.c_long * 24),
+    ]
 
 
 def load_icons(project_dir: Path) -> list[int]:
@@ -288,14 +310,28 @@ class X11:
         return changed
 
     def wait_for_change(self, timeout: float) -> None:
-        buf = (ctypes.c_long * 24)()
-        try:
-            readable, _, _ = select.select([self.fd], [], [], timeout)
-        except InterruptedError:
-            return
-        if readable:
+        ev = XEvent()
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            try:
+                readable, _, _ = select.select([self.fd], [], [], remaining)
+            except InterruptedError:
+                return
+            if not readable:
+                return
+            client_list_changed = False
             while self.lib.XPending(self.display) > 0:
-                self.lib.XNextEvent(self.display, ctypes.byref(buf))
+                self.lib.XNextEvent(self.display, ctypes.byref(ev))
+                if (
+                    ev.type == EVENT_PROPERTY_NOTIFY
+                    and ev.xproperty.atom == self.net_client_list
+                ):
+                    client_list_changed = True
+            if client_list_changed:
+                return
 
     def close(self) -> None:
         if self.display:

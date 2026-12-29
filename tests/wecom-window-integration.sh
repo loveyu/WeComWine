@@ -223,7 +223,19 @@ run_activation_check() {
         > "${fixture_root}/activation.log"
 }
 
+# Without any managed untitled shadow window in _NET_CLIENT_LIST_STACKING,
+# main-window activation skips launching the Wine probe to avoid idle stalls.
 run_activation_check
+[[ ! -e "${cleanup_log}" ]]
+
+# When a managed untitled shadow candidate is present, main-window activation
+# triggers cleanup; non-WeCom or non-NORMAL active windows still do not.
+shadow_once_tree="${fixture_root}/once-shadow-tree"
+printf '     0x2000003 (has no name): ("wxwork.exe" "com.qq.weixin.work.deepin")  312x486+64+64  +64+64\n' \
+    > "${shadow_once_tree}"
+MOCK_SHADOW_TREE_FILE="${shadow_once_tree}" \
+MOCK_CLIENT_LIST='0x2000001, 0x2000003' \
+    run_activation_check
 grep -Fxq -- '--cleanup' "${cleanup_log}"
 [[ "$(wc -l < "${cleanup_log}")" == 1 ]]
 
@@ -263,6 +275,7 @@ printf 'IsViewable\n' > "${shadow_owner_state_file}"
 printf 'IsViewable\n' > "${overlay_state_file}"
 printf '' > "${cleanup_delay_file}"
 printf '' > "${call_log}"
+printf '' > "${cleanup_log}"
 printf '' > "${tooltip_log}"
 mkfifo "${event_fifo}"
 exec 9<> "${event_fifo}"
@@ -283,7 +296,6 @@ PATH="${mock_bin}:${PATH}" \
     bash "${manager_dir}/manage-wecom-titlebar-overlay.sh" \
     > "${fixture_root}/activation-events.log" &
 manager_pid=$!
-wait_for_line '--cleanup' "${cleanup_log}"
 
 wait_for_count() {
     local expected="$1"
@@ -300,11 +312,11 @@ wait_for_count() {
     return 1
 }
 
-# Duplicate notifications and fallback scans during one foreground stay do
-# not start another cleanup.
+# Staying on the main window with no managed shadow windows must not launch
+# any Wine shadow probe.
 printf 'same-active-window\n' >&9
-sleep 3
-[[ "$(wc -l < "${cleanup_log}")" == 1 ]]
+sleep 1.2
+[[ "$(wc -l < "${cleanup_log}")" == 0 ]]
 
 # Staying inside WeCom while a managed shadow's owner is still visible does not
 # trigger cleanup; once the owner becomes unmapped, cleanup runs once, stays
@@ -313,17 +325,17 @@ printf '     0x2000003 (has no name): ("wxwork.exe" "com.qq.weixin.work.deepin")
     > "${shadow_tree_file}"
 printf '0x2000001, 0x2000003\n' > "${client_list_file}"
 printf 'shadow-opened\n' >&9
-sleep 1
-[[ "$(wc -l < "${cleanup_log}")" == 1 ]]
+sleep 0.8
+[[ "$(wc -l < "${cleanup_log}")" == 0 ]]
 
 printf 'IsUnMapped\n' > "${shadow_owner_state_file}"
 printf 'menu-closed\n' >&9
-wait_for_count 2 "${cleanup_log}"
+wait_for_count 1 "${cleanup_log}"
 sleep 0.6
-[[ "$(wc -l < "${cleanup_log}")" == 2 ]]
+[[ "$(wc -l < "${cleanup_log}")" == 1 ]]
 
 # Cooldown expiry retries an unclosed orphan shadow.
-wait_for_count 3 "${cleanup_log}"
+wait_for_count 2 "${cleanup_log}"
 
 # Once the shadow leaves the client list, its dedup entry clears so a fresh
 # orphan instance triggers immediately without waiting for cooldown.
@@ -335,43 +347,77 @@ printf '     0x2000003 (has no name): ("wxwork.exe" "com.qq.weixin.work.deepin")
     > "${shadow_tree_file}"
 printf '0x2000001, 0x2000003\n' > "${client_list_file}"
 printf 'shadow-reappeared\n' >&9
-wait_for_count 4 "${cleanup_log}"
+wait_for_count 3 "${cleanup_log}"
 
 printf '' > "${shadow_tree_file}"
 printf '0x2000001\n' > "${client_list_file}"
 printf 'shadow-cleared-again\n' >&9
 sleep 0.7
 
-# Moving focus from WeCom main window to a WeCom subwindow (e.g. preview)
-# hides the maximized titlebar overlay but must NOT trigger focus-leave
-# tooltip/shadow cleanup. Leaving the subwindow to an external app must
-# trigger both tooltip and shadow cleanup.
-printf '0x2000005\n' > "${active_file}"
-printf 'wecom-subwindow-active\n' >&9
-wait_for_line 'xdotool windowunmap 0x2000002' "${call_log}"
+# When a new WeCom subwindow maps above the still-active main window before
+# focus finishes transferring, never raise the main window back over it.
+printf '0x2000001, 0x2000005\n' > "${client_list_file}"
+printf 'wecom-subwindow-mapped-before-focus\n' >&9
 sleep 0.7
-[[ "$(wc -l < "${cleanup_log}")" == 4 ]]
+if grep -Fq 'xdotool windowraise 0x2000001' "${call_log}"; then
+    printf '不应把主窗口抬升覆盖刚弹出的企业微信子窗口。\n' >&2
+    exit 1
+fi
+
+# Moving focus from WeCom main window to a WeCom subwindow (e.g. preview)
+# hides the maximized titlebar overlay and raises the subwindow if KWin left
+# it stacked behind the main window, without triggering focus-leave cleanup.
+printf '0x2000005, 0x2000003, 0x2000001\n' > "${client_list_file}"
+printf '0x2000005\n' > "${active_file}"
+printf 'wecom-subwindow-active-occluded\n' >&9
+wait_for_line 'xdotool windowunmap 0x2000002' "${call_log}"
+wait_for_line 'xdotool windowraise 0x2000005' "${call_log}"
+sleep 0.7
+[[ "$(grep -Fc 'xdotool windowraise 0x2000005' "${call_log}")" == 1 ]]
+[[ "$(wc -l < "${cleanup_log}")" == 3 ]]
 [[ "$(wc -l < "${tooltip_log}")" == 0 ]]
 
+# Leaving WeCom with no managed shadow present triggers tooltip cleanup only
+# (zero wasted Wine shadow probes); when a shadow candidate is present on leave,
+# shadow cleanup runs as well.
+printf '0x2000001, 0x2000005\n' > "${client_list_file}"
 printf '0x0\n' > "${active_file}"
-printf 'other-active-window\n' >&9
-wait_for_count 5 "${cleanup_log}"
+printf 'other-active-window-no-shadow\n' >&9
 wait_for_count 1 "${tooltip_log}"
+sleep 0.7
+[[ "$(wc -l < "${cleanup_log}")" == 3 ]]
 
-# Switching back to WeCom main window restores the overlay and runs cleanup.
-# If an orphan shadow appears while that cleanup is still running, it must not
-# be marked checked prematurely and must trigger once the running check finishes.
+# Once the subwindow is already stacked above the main window (with only its
+# DIALOG shadow above it), re-entering it must not issue another windowraise.
+printf '0x2000001, 0x2000005, 0x2000003\n' > "${client_list_file}"
+printf '0x2000005\n' > "${active_file}"
+printf 'wecom-subwindow-active-on-top\n' >&9
+sleep 0.7
+[[ "$(grep -Fc 'xdotool windowraise 0x2000005' "${call_log}")" == 1 ]]
+
+# Leaving while a managed shadow candidate is present runs both tooltip and shadow cleanup.
+printf '     0x2000003 (has no name): ("wxwork.exe" "com.qq.weixin.work.deepin")  312x486+64+64  +64+64\n' \
+    > "${shadow_tree_file}"
+printf 'IsViewable\n' > "${shadow_owner_state_file}"
+printf '0x0\n' > "${active_file}"
+printf 'other-active-window-with-shadow\n' >&9
+wait_for_count 4 "${cleanup_log}"
+wait_for_count 2 "${tooltip_log}"
+
+# Switching back to WeCom main window with a shadow candidate restores the
+# overlay and runs cleanup. If an orphan shadow appears while that cleanup is
+# still running, it must not be marked checked prematurely and must trigger
+# once the running check finishes.
 printf '0.6\n' > "${cleanup_delay_file}"
+printf '0x2000001, 0x2000003\n' > "${client_list_file}"
 printf '0x2000001\n' > "${active_file}"
 printf 'wecom-active-window\n' >&9
 wait_for_line 'xdotool windowmap 0x2000002' "${call_log}"
-printf '     0x2000003 (has no name): ("wxwork.exe" "com.qq.weixin.work.deepin")  312x486+64+64  +64+64\n' \
-    > "${shadow_tree_file}"
-printf '0x2000001, 0x2000003\n' > "${client_list_file}"
+printf 'IsUnMapped\n' > "${shadow_owner_state_file}"
 printf 'orphan-while-busy\n' >&9
-wait_for_count 6 "${cleanup_log}"
+wait_for_count 5 "${cleanup_log}"
 printf '' > "${cleanup_delay_file}"
-wait_for_count 7 "${cleanup_log}"
+wait_for_count 6 "${cleanup_log}"
 kill "${manager_pid}"
 wait "${manager_pid}"
 manager_pid=''

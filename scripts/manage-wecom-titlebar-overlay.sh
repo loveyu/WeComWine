@@ -18,7 +18,10 @@ tooltip_cleanup_pid=''
 last_active_window=''
 last_wecom_subwindow=''
 last_wecom_active=0
+last_wecom_active_normal=0
 last_non_wecom_active_window=''
+last_raised_active_window=''
+last_checked_stacking=''
 last_scan_found_wecom=0
 declare -A hidden_windows=()
 declare -A checked_orphan_shadows=()
@@ -221,6 +224,9 @@ run_shadow_cleanup() {
     local reason="$1"
 
     (( shadow_cleanup_available != 0 )) || return 1
+    if (( shadow_cleanup_triggered_this_scan != 0 )); then
+        return 1
+    fi
     # 合并短时间内的多次触发，避免同时拉起多个 Wine 查询进程阻塞主循环。
     if [[ -n "${shadow_cleanup_pid}" ]]; then
         if kill -0 "${shadow_cleanup_pid}" 2>/dev/null; then
@@ -231,11 +237,13 @@ run_shadow_cleanup() {
     log "shadow-cleanup triggered ${reason}"
     timeout -k 5s 15s "${SCRIPT_DIR}/inspect-wecom-shadow.sh" --cleanup &
     shadow_cleanup_pid=$!
+    shadow_cleanup_triggered_this_scan=1
     return 0
 }
 
 trigger_shadow_cleanup() {
     local current_active_window="$1"
+    local has_managed_shadow_candidate="${2:-0}"
     local properties=''
 
     if [[ -n "${last_active_window}" && "${current_active_window}" == "${last_active_window}" ]]; then
@@ -251,11 +259,15 @@ trigger_shadow_cleanup() {
     if [[ -z "${current_active_window}" || "${current_active_window}" == '0x0' ]]; then
         last_active_window=''
         last_wecom_subwindow=''
+        last_wecom_active_normal=0
+        last_raised_active_window=''
         last_non_wecom_active_window="${current_active_window}"
         if (( last_wecom_active != 0 )); then
             last_wecom_active=0
             trigger_tooltip_cleanup
-            run_shadow_cleanup 'reason=focus-leave' || true
+            if (( has_managed_shadow_candidate != 0 )); then
+                run_shadow_cleanup 'reason=focus-leave' || true
+            fi
         fi
         return 0
     fi
@@ -265,6 +277,8 @@ trigger_shadow_cleanup() {
         <<< "${properties}"; then
         last_active_window=''
         last_wecom_subwindow=''
+        last_wecom_active_normal=0
+        last_raised_active_window=''
         # 已有 WM_CLASS 的明确非企微窗口缓存跳过，避免每轮空载重复 fork xprop。
         if grep -Fq 'WM_CLASS(' <<< "${properties}"; then
             last_non_wecom_active_window="${current_active_window}"
@@ -274,23 +288,78 @@ trigger_shadow_cleanup() {
         if (( last_wecom_active != 0 )); then
             last_wecom_active=0
             trigger_tooltip_cleanup
-            run_shadow_cleanup 'reason=focus-leave' || true
+            if (( has_managed_shadow_candidate != 0 )); then
+                run_shadow_cleanup 'reason=focus-leave' || true
+            fi
         fi
         return 0
     fi
 
     last_non_wecom_active_window=''
     last_wecom_active=1
-    if grep -Eq '^_NET_WM_NAME\([^)]*\) = "企业微信"$' <<< "${properties}" && \
-       grep -Eq '^_NET_WM_WINDOW_TYPE.*_NET_WM_WINDOW_TYPE_NORMAL' <<< "${properties}"; then
+    last_raised_active_window=''
+    if grep -Eq '^_NET_WM_WINDOW_TYPE.*_NET_WM_WINDOW_TYPE_NORMAL' <<< "${properties}"; then
+        last_wecom_active_normal=1
+    else
+        last_wecom_active_normal=0
+    fi
+    if (( last_wecom_active_normal != 0 )) && \
+       grep -Eq '^_NET_WM_NAME\([^)]*\) = "企业微信"$' <<< "${properties}"; then
         last_wecom_subwindow=''
         last_active_window="${current_active_window}"
-        run_shadow_cleanup "owner=${current_active_window}" || true
+        # 仅当客户端列表中存在托管无标题企微窗口时才拉起 Wine 探针，避免切窗/关窗空跑抢占 wineserver。
+        if (( has_managed_shadow_candidate != 0 )); then
+            run_shadow_cleanup "owner=${current_active_window}" || true
+        fi
     else
         # 仍在企业微信进程的子窗口（如预览/全局搜索/独立聊天窗）内，不误判为离开企业微信。
         last_active_window=''
         last_wecom_subwindow="${current_active_window}"
     fi
+}
+
+raise_occluded_wecom_active_window() {
+    local current_active_window="$1"
+    shift
+    local active_key="${current_active_window,,}"
+    local stacking_signature="${active_key}:$*"
+    local seen_active=0
+    local window_id=''
+    local properties=''
+
+    # 仅针对已获焦点的企微子窗口（非主窗口）：新弹窗刚映射时主窗口会短暂仍为活动窗口，
+    # 绝不能把主窗口反手 raise 到刚弹出的预览窗上方；只当子窗口拿到焦点却仍被主窗遮挡时抬升。
+    [[ -n "${last_wecom_subwindow}" ]] && (( last_wecom_active_normal != 0 )) || {
+        last_checked_stacking=''
+        return 0
+    }
+    [[ -n "${active_key}" && "${active_key}" != '0x0' ]] || return 0
+    if [[ "${stacking_signature}" == "${last_checked_stacking}" || \
+          "${last_raised_active_window}" == "${active_key}" ]]; then
+        return 0
+    fi
+    last_checked_stacking="${stacking_signature}"
+
+    # Wine 预览/子窗通过 XSetInputFocus 接管焦点时，KWin 不会自动 raiseWindow；
+    # 若该已获焦点的企微 NORMAL 窗口仍被另一个企微 NORMAL 窗口（如最大化主窗）遮挡，
+    # 立即执行一次 X11 windowraise 将其连同 transient 阴影一起抬回前台。
+    for window_id in "$@"; do
+        if (( seen_active == 0 )); then
+            [[ "${window_id}" == "${active_key}" ]] && seen_active=1
+            continue
+        fi
+        properties="$(window_properties "${window_id}")" || continue
+        if grep -Eqi '^WM_CLASS\(STRING\) = "wxwork\.exe", "(wxwork\.exe|Wine|com\.qq\.weixin\.work\.deepin)"$' \
+            <<< "${properties}" && \
+           grep -Eq '^_NET_WM_WINDOW_TYPE.*_NET_WM_WINDOW_TYPE_NORMAL' \
+            <<< "${properties}"; then
+            if xdotool windowraise "${current_active_window}" >/dev/null 2>&1; then
+                last_raised_active_window="${active_key}"
+                log "raised occluded active WeCom window=${current_active_window} above=${window_id}"
+            fi
+            return 0
+        fi
+    done
 }
 
 check_orphan_shadow() {
@@ -341,14 +410,21 @@ scan_windows() {
     local window_key=''
     local cached_window_id=''
     local found_wecom=0
+    local shadow_cleanup_triggered_this_scan=0
     local -A active_windows=()
     local -A managed_clients=()
+    local -a managed_client_order=()
     local -a orphan_candidates=()
 
     while IFS=' ' read -r kind window_id; do
         case "${kind}" in
             A) current_active_window="${window_id}" ;;
-            C) [[ -n "${window_id}" ]] && managed_clients["${window_id}"]=1 ;;
+            C)
+                if [[ -n "${window_id}" ]]; then
+                    managed_clients["${window_id}"]=1
+                    managed_client_order+=("${window_id}")
+                fi
+                ;;
         esac
     done < <(root_window_state)
 
@@ -389,7 +465,10 @@ scan_windows() {
             unset 'hidden_windows['"${cached_window_id}"']'
         fi
     done
-    trigger_shadow_cleanup "${current_active_window}"
+    local has_managed_shadow_candidate=0
+    (( ${#orphan_candidates[@]} > 0 )) && has_managed_shadow_candidate=1
+    trigger_shadow_cleanup "${current_active_window}" "${has_managed_shadow_candidate}"
+    raise_occluded_wecom_active_window "${current_active_window}" "${managed_client_order[@]}"
     for window_id in "${orphan_candidates[@]}"; do
         check_orphan_shadow "${window_id}"
     done
@@ -525,12 +604,15 @@ while true; do
             done
             scan_windows
             if (( last_scan_found_wecom != 0 )); then
-                # Wine can map the unmanaged titlebar shortly after KWin has
-                # published the managed owner in the client list.
-                sleep 0.1
-                scan_windows
-                sleep 0.4
-                scan_windows
+                # 用可被新事件立即打断的定时读替代死等 sleep，兼顾延迟映射顶栏与低延迟切窗响应。
+                for followup_delay in 0.1 0.4; do
+                    if IFS= read -r -t "${followup_delay}" -u "${event_fd}" _discard; then
+                        while IFS= read -r -t 0 -u "${event_fd}" _discard; do
+                            IFS= read -r -t 0.01 -u "${event_fd}" _discard || break
+                        done
+                    fi
+                    scan_windows
+                done
             fi
         elif kill -0 "${event_pid}" 2>/dev/null; then
             # Catch delayed window creation and application-driven remaps.

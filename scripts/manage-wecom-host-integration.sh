@@ -10,8 +10,18 @@ clipboard_pid=''
 icon_disabled=0
 clipboard_disabled=0
 helpers_active=0
+active_instance_id=''
 list_check_counter=0
+ps_check_counter=0
 observation_file="${SCRIPT_DIR}/../.flatpak-observed"
+
+run_flatpak() {
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 5s flatpak "$@"
+    else
+        flatpak "$@"
+    fi
+}
 
 stop_helpers() {
     local helper_pid=''
@@ -25,6 +35,8 @@ stop_helpers() {
     icon_disabled=0
     clipboard_disabled=0
     helpers_active=0
+    active_instance_id=''
+    ps_check_counter=0
 }
 trap stop_helpers EXIT
 trap 'exit 0' TERM INT
@@ -67,7 +79,7 @@ ensure_helpers_running() {
 while true; do
     # 卸载检查每 30 秒执行一次（首次立即执行），降低常驻空闲的 flatpak fork 频率。
     if (( list_check_counter == 0 )); then
-        if applications="$(flatpak list --app --columns=application)"; then
+        if applications="$(run_flatpak list --app --columns=application)"; then
             if grep -Eq '^io\.github\.loveyu\.WeComWine(\.Deepin)?$' <<< "${applications}"; then
                 [[ -f "${observation_file}" ]] || : > "${observation_file}"
             elif [[ -f "${observation_file}" ]]; then
@@ -79,13 +91,21 @@ while true; do
     fi
     list_check_counter=$(( (list_check_counter + 1) % 6 ))
 
-    if instances="$(flatpak ps --columns=instance,application)"; then
+    # 实例存活期间优先通过 $XDG_RUNTIME_DIR/.flatpak/<instance> 零 fork 判活，
+    # 仅在目录消失、尚未记录实例或每 30 秒兜底复核时调用 flatpak ps。
+    if (( helpers_active != 0 && ps_check_counter != 0 )) && \
+       [[ -n "${active_instance_id}" && -n "${XDG_RUNTIME_DIR:-}" && \
+          -d "${XDG_RUNTIME_DIR}/.flatpak/${active_instance_id}" ]]; then
+        ensure_helpers_running
+    elif instances="$(run_flatpak ps --columns=instance,application)"; then
         active_instances="$(awk '$2 == "io.github.loveyu.WeComWine.Deepin" { print $1; exit }' <<< "${instances}")"
         if [[ -n "${active_instances}" ]]; then
+            active_instance_id="${active_instances}"
             ensure_helpers_running
         elif (( helpers_active != 0 )); then
             stop_helpers
         fi
     fi
+    ps_check_counter=$(( (ps_check_counter + 1) % 6 ))
     sleep 5
 done

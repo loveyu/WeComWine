@@ -119,6 +119,32 @@ if command -v kreadconfig6 >/dev/null 2>&1 && command -v kwriteconfig6 >/dev/nul
         printf '卸载后不应残留 KWin 焦点规则\n' >&2
         exit 1
     fi
+
+    # remove-stale-kwin-rule.sh 应尊重自定义 XDG_CONFIG_HOME，只移除旧边框规则并保留用户规则。
+    kwin_stale_dir="${TEST_ROOT}/kwin-stale"
+    mkdir -p "${kwin_stale_dir}"
+    cat > "${kwin_stale_dir}/kwinrulesrc" <<'EOF'
+[General]
+count=2
+rules=keep-user-rule,wecom-wine-system-frame
+
+[keep-user-rule]
+Description=User rule
+
+[wecom-wine-system-frame]
+Description=Old WeCom frame rule
+noborder=false
+noborderrule=2
+EOF
+    XDG_CONFIG_HOME="${kwin_stale_dir}" \
+    XDG_STATE_HOME="${TEST_ROOT}/kwin-stale-state" \
+    WECOM_SKIP_KWIN_RECONFIGURE=1 \
+        bash "${PROJECT_DIR}/scripts/remove-stale-kwin-rule.sh" >/dev/null
+    if grep -Fq 'wecom-wine-system-frame' "${kwin_stale_dir}/kwinrulesrc"; then
+        printf '旧 KWin 系统边框规则未被清理\n' >&2
+        exit 1
+    fi
+    grep -Fq 'keep-user-rule' "${kwin_stale_dir}/kwinrulesrc"
 fi
 
 # CEF 补丁脚本应安全跳过 0 字节文件，并对合法布局完成原子补丁与快速路径复用。

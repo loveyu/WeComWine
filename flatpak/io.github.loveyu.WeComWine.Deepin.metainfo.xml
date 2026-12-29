@@ -28,6 +28,12 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="20261229.2-5.0.7.6005deepin11" date="2026-12-29">
+      <description>
+        <p>Auto-raise occluded active WeCom subwindows, gate shadow probes on managed X11 shadow candidates, merge shadow cleanup into a single Wine invocation, short-circuit active Flatpak checks via runtime dir, and harden status writes, icon events, and KWin rule cleanup.</p>
+        <p xml:lang="zh-CN">自动抬升被主窗口遮挡的已获焦点企业微信子窗口，按 X11 受管阴影候选门禁跳过空跑 Wine 探针并将残留阴影清理合并为单次 Wine 进程；同时通过运行目录零 fork 判活降低宿主监护服务 CPU，并补齐剪贴板状态原子落盘、图标事件过滤与旧 KWin 规则清理路径一致性。</p>
+      </description>
+    </release>
     <release version="20261229.1-5.0.7.6005deepin11" date="2026-12-29">
       <description>
         <p>Trigger residual WeCom shadow cleanup on focus leave and when managed shadow dialogs lose their visible owner window, add cooldown retries, distinguish WeCom subwindows from external apps, and cut idle polling forks.</p>
