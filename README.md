@@ -339,6 +339,14 @@ Flatpak 名称或企业微信窗口。
 已有的 `python3`、ImageMagick `magick` 和 X11 `libX11`，缺失时自动降级，不
 阻止企业微信启动。
 
+在 Wayland 会话下默认启用托盘容器归位助手（`park-wecom-tray-container.py`），
+由宿主集成服务在企业微信运行期间事件驱动运行：KDE `xembedsniproxy` 每次转发
+托盘点击后会把透明 X11 `override-redirect` 容器停留在系统托盘图标正上方，在
+KWin Wayland 的 `UnmanagedLayer` 拦截后续点击导致打不开企业微信。助手仅精准
+匹配包裹企业微信 `explorer.exe` 托盘窗口的零透明度容器，在点击转发完成且
+`ShapeInput` 清空后将其移至屏幕外（`(-256, -256)`），不影响图标绘制和未读
+消息闪烁；非 Wayland 会话自动跳过，设置 `WECOM_PARK_TRAY_CONTAINER=0` 可关闭。
+
 默认启用图片剪贴板桥接：在 Wayland 会话下通过 `wl-paste --watch` 事件驱动监听
 常见图片格式（`image/png`、`image/webp`、`image/jpeg`、`image/tiff`、`image/bmp`），
 无 `wl-paste` 时自动回退 `copyq`；桥接进程通过 `libX11` 直接托管 X11 `CLIPBOARD`

@@ -22,6 +22,7 @@ check:
 	@bash tests/shared-wine-runtime.sh
 	@bash tests/wecom-window-integration.sh
 	@bash tests/wecom-shadow-cleanup.sh
+	@bash tests/wecom-tray-container.sh
 	@bash tests/wecom-image-clipboard-bridge.sh
 	@bash tests/install-user-integration.sh
 	@bash tests/host-integration-lifecycle.sh

@@ -28,6 +28,12 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="20261230.1-5.0.7.6005deepin11" date="2026-12-30">
+      <description>
+        <p>Automatically park the xembedsniproxy tray container off-screen after clicks on Wayland so KWin does not intercept subsequent clicks on the WeCom system tray icon.</p>
+        <p xml:lang="zh-CN">在 Wayland 会话下新增企业微信托盘容器归位助手，点击后自动将 xembedsniproxy 的透明 X11 容器移至屏幕外，修复 KWin 拦截状态栏后续点击导致无法打开企业微信的问题。</p>
+      </description>
+    </release>
     <release version="20261229.2-5.0.7.6005deepin11" date="2026-12-29">
       <description>
         <p>Auto-raise occluded active WeCom subwindows, gate shadow probes on managed X11 shadow candidates, merge shadow cleanup into a single Wine invocation, short-circuit active Flatpak checks via runtime dir, and harden status writes, icon events, and KWin rule cleanup.</p>

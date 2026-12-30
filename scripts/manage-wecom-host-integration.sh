@@ -7,8 +7,10 @@ source "${SCRIPT_DIR}/common.sh"
 load_desktop_environment
 icon_pid=''
 clipboard_pid=''
+tray_pid=''
 icon_disabled=0
 clipboard_disabled=0
+tray_disabled=0
 helpers_active=0
 active_instance_id=''
 list_check_counter=0
@@ -25,15 +27,17 @@ run_flatpak() {
 
 stop_helpers() {
     local helper_pid=''
-    for helper_pid in "${icon_pid}" "${clipboard_pid}"; do
+    for helper_pid in "${icon_pid}" "${clipboard_pid}" "${tray_pid}"; do
         [[ -n "${helper_pid}" ]] || continue
         kill "${helper_pid}" 2>/dev/null || true
         wait "${helper_pid}" 2>/dev/null || true
     done
     icon_pid=''
     clipboard_pid=''
+    tray_pid=''
     icon_disabled=0
     clipboard_disabled=0
+    tray_disabled=0
     helpers_active=0
     active_instance_id=''
     ps_check_counter=0
@@ -71,6 +75,20 @@ ensure_helpers_running() {
         if [[ -z "${clipboard_pid}" ]] && (( clipboard_disabled == 0 )); then
             "${SCRIPT_DIR}/bridge-wecom-image-clipboard.sh" &
             clipboard_pid=$!
+        fi
+    fi
+    if [[ "${WECOM_PARK_TRAY_CONTAINER:-1}" != '0' ]] && (( tray_disabled == 0 )); then
+        if [[ -n "${tray_pid}" ]] && ! kill -0 "${tray_pid}" 2>/dev/null; then
+            helper_exit=0
+            wait "${tray_pid}" 2>/dev/null || helper_exit=$?
+            tray_pid=''
+            if (( helper_exit == 0 || helper_exit == 69 )); then
+                tray_disabled=1
+            fi
+        fi
+        if [[ -z "${tray_pid}" ]] && (( tray_disabled == 0 )); then
+            "${SCRIPT_DIR}/park-wecom-tray-container.sh" &
+            tray_pid=$!
         fi
     fi
     helpers_active=1

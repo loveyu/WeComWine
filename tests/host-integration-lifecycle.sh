@@ -56,6 +56,8 @@ bash "${payload}/scripts/ensure-host-integration.sh" --host > "${test_root}/inst
 [[ -f "${WECOM_INSTALL_ROOT}/scripts/bridge-wecom-image-clipboard.sh" ]]
 [[ -f "${WECOM_INSTALL_ROOT}/scripts/bridge-wecom-image-clipboard.py" ]]
 [[ -f "${WECOM_INSTALL_ROOT}/scripts/manage-wecom-window-icon.py" ]]
+[[ -f "${WECOM_INSTALL_ROOT}/scripts/park-wecom-tray-container.sh" ]]
+[[ -f "${WECOM_INSTALL_ROOT}/scripts/park-wecom-tray-container.py" ]]
 [[ -f "${WECOM_INSTALL_ROOT}/bin/inspect-wecom-shadow.exe" ]]
 [[ ! -e "${XDG_DATA_HOME}/applications/io.github.loveyu.WeComWine.desktop" ]]
 grep -Fq "${WECOM_INSTALL_ROOT}/scripts/manage-wecom-host-integration.sh" \
